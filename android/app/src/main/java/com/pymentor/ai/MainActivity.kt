@@ -3,9 +3,14 @@ package com.pymentor.ai
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -54,6 +59,7 @@ import java.io.File
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setContent {
             PyMentorTheme {
                 MainAppScaffold()
@@ -62,6 +68,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MainAppScaffold() {
     val context = LocalContext.current
@@ -171,13 +178,20 @@ fun MainAppScaffold() {
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(PyBackground)) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(PyBackground)
+            .imePadding()
+    ) {
         val useRail = maxWidth >= 600.dp
+        val isImeVisible = WindowInsets.isImeVisible
 
         Scaffold(
             containerColor = PyBackground,
+            contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
-                if (!useRail) {
+                if (!useRail && !isImeVisible) {
                     NavigationBar(
                         containerColor = PyBackgroundSecondary,
                         contentColor = PyTextPrimary,

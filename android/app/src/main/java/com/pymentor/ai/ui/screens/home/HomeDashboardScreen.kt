@@ -124,7 +124,10 @@ private fun DashboardHeader(state: HomeDashboardState) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Top
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
                 PyMentorLogoMark(size = 36.dp)
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
@@ -140,6 +143,7 @@ private fun DashboardHeader(state: HomeDashboardState) {
                     )
                 }
             }
+            Spacer(modifier = Modifier.width(8.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(top = 6.dp)
@@ -147,11 +151,12 @@ private fun DashboardHeader(state: HomeDashboardState) {
                 PulsingStatusDot(color = PySignalOrange, isPulsing = true, size = 7.dp)
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "LOCAL SYSTEM READY",
+                    text = "READY",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.sp,
                     letterSpacing = 0.8.sp,
-                    color = PyTextPrimary
+                    color = PyTextPrimary,
+                    maxLines = 1
                 )
             }
         }
