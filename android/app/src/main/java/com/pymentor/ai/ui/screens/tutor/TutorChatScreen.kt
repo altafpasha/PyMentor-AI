@@ -130,7 +130,8 @@ fun TutorChatScreen(
         }
 
         // Error Banner
-        if (state.error != null) {
+        val chatError = state.error
+        if (chatError != null) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -138,7 +139,7 @@ fun TutorChatScreen(
                     .padding(8.dp)
             ) {
                 Text(
-                    text = state.error,
+                    text = chatError,
                     color = PyAccentRed,
                     style = PyTypography.labelSmall
                 )

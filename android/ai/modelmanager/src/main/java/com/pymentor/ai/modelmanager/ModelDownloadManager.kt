@@ -120,7 +120,7 @@ class DefaultModelDownloadManager(
 
                 while (inputStream.read(buffer).also { bytesRead = it } != -1) {
                     ensureActive()
-                    outputStream.write(buffer, 0, bytesRead)
+                    outputStream?.write(buffer, 0, bytesRead)
                     downloaded += bytesRead
                     bytesSinceLastCalc += bytesRead
 
@@ -140,7 +140,7 @@ class DefaultModelDownloadManager(
                     }
                 }
 
-                outputStream.flush()
+                outputStream?.flush()
 
                 // 2. Verification phase
                 flow.value = DownloadProgress(

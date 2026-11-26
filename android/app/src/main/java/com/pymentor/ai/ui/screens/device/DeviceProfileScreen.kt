@@ -120,7 +120,7 @@ fun DeviceProfileScreen(
         // CPU & Architecture
         PyCard(modifier = Modifier.fillMaxWidth()) {
             InfoRow(
-                icon = Icons.Default.Cpu,
+                icon = Icons.Default.DeveloperBoard,
                 label = "CPU Cores",
                 value = "${profile.cpuCores} Cores (${profile.cpuArchitecture})"
             )

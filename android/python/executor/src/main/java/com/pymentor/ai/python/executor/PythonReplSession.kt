@@ -39,7 +39,7 @@ class PythonReplSession(
                 // Reader
                 launch {
                     val reader = BufferedReader(InputStreamReader(process!!.inputStream))
-                    var line: String?
+                    var line: String? = null
                     while (isRunning && reader.readLine().also { line = it } != null) {
                         _outputFlow.emit(line!!)
                     }
@@ -48,7 +48,7 @@ class PythonReplSession(
                 // Error reader
                 launch {
                     val errReader = BufferedReader(InputStreamReader(process!!.errorStream))
-                    var line: String?
+                    var line: String? = null
                     while (isRunning && errReader.readLine().also { line = it } != null) {
                         _outputFlow.emit(line!!)
                     }

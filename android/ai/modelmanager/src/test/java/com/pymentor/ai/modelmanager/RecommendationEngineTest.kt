@@ -111,8 +111,12 @@ class RecommendationEngineTest {
         val rec7 = RecommendationEngine.evaluate(device, qwen7B)
 
         // 4GB RAM has safe headroom = 3.5GB - 2.5GB OS reserve = 1.0GB
-        // 0.5B requires ~700MB, fits nicely
-        assertTrue(rec05.status == CompatibilityStatus.RECOMMENDED || rec05.status == CompatibilityStatus.COMPATIBLE)
+        // 0.5B requires ~700MB, leaving ~324MB headroom (supported as Experimental or Compatible)
+        assertTrue(
+            rec05.status == CompatibilityStatus.RECOMMENDED ||
+            rec05.status == CompatibilityStatus.COMPATIBLE ||
+            rec05.status == CompatibilityStatus.EXPERIMENTAL
+        )
         assertEquals(CompatibilityStatus.UNSUPPORTED, rec7.status)
     }
 

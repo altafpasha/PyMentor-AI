@@ -182,21 +182,22 @@ fun MobileIdeScreen(
         }
 
         // AI Diff Review Preview Modal
-        if (state.activeDiffProposal != null) {
+        val diffProposal = state.activeDiffProposal
+        if (diffProposal != null) {
             AlertDialog(
                 onDismissRequest = onRejectAiDiff,
                 title = { Text("AI Code Suggestion Review") },
                 text = {
                     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                         Text(
-                            text = state.activeDiffProposal.explanation,
+                            text = diffProposal.explanation,
                             style = PyTypography.bodyMedium
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         PyBadge(text = "PROPOSED CODE", color = PyAccentPurple)
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = state.activeDiffProposal.proposedCode,
+                            text = diffProposal.proposedCode,
                             style = PyCodeStyle,
                             modifier = Modifier
                                 .background(PySurfaceDark, RoundedCornerShape(6.dp))

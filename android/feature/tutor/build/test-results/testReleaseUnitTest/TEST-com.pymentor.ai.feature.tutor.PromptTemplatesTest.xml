@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.pymentor.ai.feature.tutor.PromptTemplatesTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-11-26T17:34:39.596Z" hostname="192.168.1.16" time="0.045">
+  <properties/>
+  <testcase name="test progressive hints change instruction based on level" classname="com.pymentor.ai.feature.tutor.PromptTemplatesTest" time="0.036"/>
+  <testcase name="test buildPrompt includes learn mode instructions" classname="com.pymentor.ai.feature.tutor.PromptTemplatesTest" time="0.0"/>
+  <testcase name="test buildPrompt includes debug mode instructions and code context" classname="com.pymentor.ai.feature.tutor.PromptTemplatesTest" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,8 +1,8 @@
 package com.pymentor.ai.feature.tutor
 
-import com.pymentor.ai.ai.runtime.AiInferenceEngine
-import com.pymentor.ai.ai.runtime.EngineState
-import com.pymentor.ai.ai.runtime.InferenceParams
+import com.pymentor.ai.runtime.AiInferenceEngine
+import com.pymentor.ai.runtime.EngineState
+import com.pymentor.ai.runtime.InferenceParams
 import com.pymentor.ai.prompts.PromptTemplates
 import com.pymentor.ai.prompts.TutorMode
 import kotlinx.coroutines.*

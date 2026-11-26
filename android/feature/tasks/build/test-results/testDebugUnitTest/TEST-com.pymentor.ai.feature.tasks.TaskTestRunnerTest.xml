@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.pymentor.ai.feature.tasks.TaskTestRunnerTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-11-26T17:34:37.014Z" hostname="192.168.1.16" time="0.244">
+  <properties/>
+  <testcase name="test syntax error fails evaluation gracefully" classname="com.pymentor.ai.feature.tasks.TaskTestRunnerTest" time="0.176"/>
+  <testcase name="test incorrect code fails evaluation and awards 0 XP" classname="com.pymentor.ai.feature.tasks.TaskTestRunnerTest" time="0.035"/>
+  <testcase name="test correct code passes evaluation and awards XP" classname="com.pymentor.ai.feature.tasks.TaskTestRunnerTest" time="0.029"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

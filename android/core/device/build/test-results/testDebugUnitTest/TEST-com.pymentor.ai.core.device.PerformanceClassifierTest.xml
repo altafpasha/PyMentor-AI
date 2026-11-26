@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.pymentor.ai.core.device.PerformanceClassifierTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-11-26T17:31:47.106Z" hostname="192.168.1.16" time="0.017">
+  <properties/>
+  <testcase name="test classify high-end device with 8GB RAM produces HIGH tier" classname="com.pymentor.ai.core.device.PerformanceClassifierTest" time="0.01"/>
+  <testcase name="test classify mid-range device with 6GB RAM produces MEDIUM tier" classname="com.pymentor.ai.core.device.PerformanceClassifierTest" time="0.001"/>
+  <testcase name="test classify 4GB RAM device produces LOW tier" classname="com.pymentor.ai.core.device.PerformanceClassifierTest" time="0.0"/>
+  <testcase name="test classify low-end device without ARM64 produces ENTRY tier" classname="com.pymentor.ai.core.device.PerformanceClassifierTest" time="0.002"/>
+  <testcase name="test classify enthusiast device with 12GB RAM and Vulkan produces ENTHUSIAST tier" classname="com.pymentor.ai.core.device.PerformanceClassifierTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

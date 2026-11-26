@@ -1,7 +1,7 @@
 package com.pymentor.ai.benchmark
 
-import com.pymentor.ai.ai.runtime.DefaultAiInferenceEngine
-import com.pymentor.ai.ai.runtime.MobileLlmNativeBridge
+import com.pymentor.ai.runtime.DefaultAiInferenceEngine
+import com.pymentor.ai.runtime.MobileLlmNativeBridge
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

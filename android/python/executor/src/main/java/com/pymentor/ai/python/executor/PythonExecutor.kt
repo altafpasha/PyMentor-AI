@@ -3,7 +3,9 @@ package com.pymentor.ai.python.executor
 import com.pymentor.ai.python.sandbox.AiExecutionGuard
 import com.pymentor.ai.python.sandbox.SandboxGuard
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import java.io.BufferedReader
@@ -97,23 +99,22 @@ class DefaultPythonExecutor(
         file: File,
         workspaceDir: File,
         timeoutSeconds: Long
-    ): Flow<ExecutionEvent> = flow {
+    ): Flow<ExecutionEvent> = channelFlow {
         // Ensure path remains inside workspace
         try {
             SandboxGuard.ensurePathInWorkspace(file, workspaceDir)
         } catch (se: SecurityException) {
-            emit(ExecutionEvent.Error(se.localizedMessage ?: "Path traversal detected", se))
-            return@flow
+            send(ExecutionEvent.Error(se.localizedMessage ?: "Path traversal detected", se))
+            return@channelFlow
         }
 
         val startTime = System.currentTimeMillis()
-        emit(ExecutionEvent.Started)
+        send(ExecutionEvent.Started)
 
         var process: Process? = null
         try {
             val pb = ProcessBuilder(pythonExecutable, "-u", file.name)
             pb.directory(workspaceDir)
-            // Clean environment without inheriting external leaking variables
             val env = pb.environment()
             env["PYTHONUNBUFFERED"] = "1"
             env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -121,55 +122,53 @@ class DefaultPythonExecutor(
             process = pb.start()
             currentProcessRef.set(process)
 
-            coroutineScope {
-                // Stdout reader
-                val stdoutJob = launch(ioDispatcher) {
-                    val reader = BufferedReader(InputStreamReader(process!!.inputStream))
-                    var line: String?
-                    while (isActive && reader.readLine().also { line = it } != null) {
-                        emit(ExecutionEvent.StdOut(line!!))
-                    }
+            // Stdout reader
+            val stdoutJob = launch(ioDispatcher) {
+                val reader = BufferedReader(InputStreamReader(process!!.inputStream))
+                var line: String? = null
+                while (isActive && reader.readLine().also { line = it } != null) {
+                    send(ExecutionEvent.StdOut(line!!))
                 }
+            }
 
-                // Stderr reader
-                val stderrJob = launch(ioDispatcher) {
-                    val reader = BufferedReader(InputStreamReader(process!!.errorStream))
-                    var line: String?
-                    while (isActive && reader.readLine().also { line = it } != null) {
-                        emit(ExecutionEvent.StdErr(line!!))
-                    }
+            // Stderr reader
+            val stderrJob = launch(ioDispatcher) {
+                val reader = BufferedReader(InputStreamReader(process!!.errorStream))
+                var line: String? = null
+                while (isActive && reader.readLine().also { line = it } != null) {
+                    send(ExecutionEvent.StdErr(line!!))
                 }
+            }
 
-                // Timeout watchdog
-                val watchdogJob = launch(ioDispatcher) {
-                    delay(timeoutSeconds * 1000)
-                    if (process!!.isAlive) {
-                        process!!.destroyForcibly()
-                        emit(ExecutionEvent.Timeout(timeoutSeconds))
-                    }
+            // Timeout watchdog
+            val watchdogJob = launch(ioDispatcher) {
+                delay(timeoutSeconds * 1000)
+                if (process!!.isAlive) {
+                    process!!.destroyForcibly()
+                    send(ExecutionEvent.Timeout(timeoutSeconds))
                 }
+            }
 
-                // Wait for process exit or timeout
-                val exited = withContext(ioDispatcher) {
-                    process!!.waitFor(timeoutSeconds, TimeUnit.SECONDS)
-                }
+            // Wait for process exit or timeout
+            val exited = withContext(ioDispatcher) {
+                process!!.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+            }
 
-                watchdogJob.cancel()
-                stdoutJob.join()
-                stderrJob.join()
+            watchdogJob.cancel()
+            stdoutJob.join()
+            stderrJob.join()
 
-                val duration = System.currentTimeMillis() - startTime
-                if (exited) {
-                    val exitCode = process!!.exitValue()
-                    emit(ExecutionEvent.Completed(exitCode, duration))
-                }
+            val duration = System.currentTimeMillis() - startTime
+            if (exited) {
+                val exitCode = process!!.exitValue()
+                send(ExecutionEvent.Completed(exitCode, duration))
             }
 
         } catch (ce: CancellationException) {
             process?.destroyForcibly()
-            emit(ExecutionEvent.Cancelled)
+            send(ExecutionEvent.Cancelled)
         } catch (e: Exception) {
-            emit(ExecutionEvent.Error(e.localizedMessage ?: "Process execution failed", e))
+            send(ExecutionEvent.Error(e.localizedMessage ?: "Process execution failed", e))
         } finally {
             process?.destroyForcibly()
             currentProcessRef.compareAndSet(process, null)

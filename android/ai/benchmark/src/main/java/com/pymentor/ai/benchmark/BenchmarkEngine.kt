@@ -1,7 +1,7 @@
 package com.pymentor.ai.benchmark
 
-import com.pymentor.ai.ai.runtime.AiInferenceEngine
-import com.pymentor.ai.ai.runtime.InferenceParams
+import com.pymentor.ai.runtime.AiInferenceEngine
+import com.pymentor.ai.runtime.InferenceParams
 import com.pymentor.ai.core.model.ThermalState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.toList

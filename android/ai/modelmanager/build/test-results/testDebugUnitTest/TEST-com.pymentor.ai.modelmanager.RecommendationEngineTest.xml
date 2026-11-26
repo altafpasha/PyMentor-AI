@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.pymentor.ai.modelmanager.RecommendationEngineTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-11-26T17:32:15.469Z" hostname="192.168.1.16" time="0.028">
+  <properties/>
+  <testcase name="test device with insufficient storage marks model as unsupported" classname="com.pymentor.ai.modelmanager.RecommendationEngineTest" time="0.021"/>
+  <testcase name="test 8GB device recommends 1_5B with high coding score" classname="com.pymentor.ai.modelmanager.RecommendationEngineTest" time="0.0"/>
+  <testcase name="test 4GB device recommends 0_5B and flags 7B as unsupported" classname="com.pymentor.ai.modelmanager.RecommendationEngineTest" time="0.004"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

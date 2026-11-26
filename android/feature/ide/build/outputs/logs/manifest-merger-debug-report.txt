@@ -1,0 +1,16 @@
+-- Merging decision tree log ---
+manifest
+ADDED from /Users/Apple/Developer/Android/PyMentor/android/feature/ide/build/intermediates/tmp/ProcessLibraryManifest/debug/tempAndroidManifest17434821231010468699.xml:2:13-83
+INJECTED from /Users/Apple/Developer/Android/PyMentor/android/feature/ide/build/intermediates/tmp/ProcessLibraryManifest/debug/tempAndroidManifest17434821231010468699.xml:2:13-83
+	package
+		INJECTED from /Users/Apple/Developer/Android/PyMentor/android/feature/ide/build/intermediates/tmp/ProcessLibraryManifest/debug/tempAndroidManifest17434821231010468699.xml
+	xmlns:android
+		ADDED from /Users/Apple/Developer/Android/PyMentor/android/feature/ide/build/intermediates/tmp/ProcessLibraryManifest/debug/tempAndroidManifest17434821231010468699.xml:2:23-81
+uses-sdk
+INJECTED from /Users/Apple/Developer/Android/PyMentor/android/feature/ide/build/intermediates/tmp/ProcessLibraryManifest/debug/tempAndroidManifest17434821231010468699.xml reason: use-sdk injection requested
+INJECTED from /Users/Apple/Developer/Android/PyMentor/android/feature/ide/build/intermediates/tmp/ProcessLibraryManifest/debug/tempAndroidManifest17434821231010468699.xml
+INJECTED from /Users/Apple/Developer/Android/PyMentor/android/feature/ide/build/intermediates/tmp/ProcessLibraryManifest/debug/tempAndroidManifest17434821231010468699.xml
+	android:targetSdkVersion
+		INJECTED from /Users/Apple/Developer/Android/PyMentor/android/feature/ide/build/intermediates/tmp/ProcessLibraryManifest/debug/tempAndroidManifest17434821231010468699.xml
+	android:minSdkVersion
+		INJECTED from /Users/Apple/Developer/Android/PyMentor/android/feature/ide/build/intermediates/tmp/ProcessLibraryManifest/debug/tempAndroidManifest17434821231010468699.xml

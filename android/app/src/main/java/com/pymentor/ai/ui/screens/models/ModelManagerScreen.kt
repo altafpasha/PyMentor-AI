@@ -152,10 +152,11 @@ fun DownloadProgressCard(
             )
         }
 
-        if (download.errorMessage != null) {
+        val errorMsg = download.errorMessage
+        if (errorMsg != null) {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = download.errorMessage,
+                text = errorMsg,
                 style = PyTypography.labelSmall,
                 color = PyAccentRed
             )

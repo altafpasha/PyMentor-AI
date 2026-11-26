@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.pymentor.ai.python.sandbox.SandboxGuardTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-11-26T17:31:12.092Z" hostname="192.168.1.16" time="0.026">
+  <properties/>
+  <testcase name="test ensurePathInWorkspace throws SecurityException on path traversal" classname="com.pymentor.ai.python.sandbox.SandboxGuardTest" time="0.01"/>
+  <testcase name="test path traversal escaping workspace is rejected" classname="com.pymentor.ai.python.sandbox.SandboxGuardTest" time="0.003"/>
+  <testcase name="test AiExecutionGuard allows confirmed AI code" classname="com.pymentor.ai.python.sandbox.SandboxGuardTest" time="0.001"/>
+  <testcase name="test nested subdirectory inside workspace is safe" classname="com.pymentor.ai.python.sandbox.SandboxGuardTest" time="0.004"/>
+  <testcase name="test path inside workspace is recognized as safe" classname="com.pymentor.ai.python.sandbox.SandboxGuardTest" time="0.002"/>
+  <testcase name="test AiExecutionGuard rejects unconfirmed AI code" classname="com.pymentor.ai.python.sandbox.SandboxGuardTest" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
