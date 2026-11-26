@@ -1,11 +1,12 @@
 package com.pymentor.ai.ui.screens.ide
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,6 +14,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -22,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -30,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pymentor.ai.feature.ide.IdeUiState
@@ -39,13 +43,22 @@ import com.pymentor.ai.prompts.TutorMode
 import com.pymentor.ai.ui.components.*
 import com.pymentor.ai.ui.theme.*
 
-private enum class IdeBottomTab(val label: String) {
+private enum class IdeWorkspacePanel(val label: String) {
+    NONE(""),
     OUTPUT("OUTPUT"),
     TERMINAL("TERMINAL"),
     PROBLEMS("PROBLEMS"),
     AI("AI")
 }
 
+private val workspaceTabs = listOf(
+    IdeWorkspacePanel.OUTPUT,
+    IdeWorkspacePanel.TERMINAL,
+    IdeWorkspacePanel.PROBLEMS,
+    IdeWorkspacePanel.AI
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MobileIdeScreen(
     state: IdeUiState,
@@ -68,9 +81,30 @@ fun MobileIdeScreen(
     onOpenFiles: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    var showBottomPanel by remember { mutableStateOf(false) }
+    var activePanel by remember { mutableStateOf(IdeWorkspacePanel.NONE) }
+    var isPanelExpanded by remember { mutableStateOf(false) }
     var showSearchBar by remember { mutableStateOf(false) }
-    var activeTab by remember { mutableStateOf(IdeBottomTab.TERMINAL) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var aiInputFocused by remember { mutableStateOf(false) }
+
+    val isImeVisible = WindowInsets.isImeVisible
+    var wasImeVisible by remember { mutableStateOf(isImeVisible) }
+
+    // Auto-collapse bottom workspace when the keyboard opens for coding
+    LaunchedEffect(isImeVisible) {
+        if (isImeVisible && !wasImeVisible && !aiInputFocused) {
+            activePanel = IdeWorkspacePanel.NONE
+        }
+        wasImeVisible = isImeVisible
+    }
+
+    // Automatically surface TERMINAL when code execution starts
+    LaunchedEffect(state.isRunning) {
+        if (state.isRunning && activePanel == IdeWorkspacePanel.NONE) {
+            activePanel = IdeWorkspacePanel.TERMINAL
+        }
+    }
+
     val editorFocusRequester = remember { FocusRequester() }
     val clipboard = LocalClipboardManager.current
 
@@ -79,13 +113,13 @@ fun MobileIdeScreen(
             .fillMaxSize()
             .background(PyBackground)
     ) {
-        // Compact Industrial IDE Toolbar
+        // Compact Editor-First Top Toolbar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(PyBackgroundSecondary)
                 .border(1.dp, PySurfaceBorderSubtle)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -93,27 +127,30 @@ fun MobileIdeScreen(
                 modifier = Modifier
                     .weight(1f)
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 state.openFiles.forEachIndexed { index, file ->
                     val isSelected = index == state.activeFileIndex
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(6.dp))
                             .background(if (isSelected) PyCardElevated else PyCardBackground)
                             .border(
                                 1.dp,
                                 if (isSelected) PySignalOrange else PySurfaceBorder,
-                                RoundedCornerShape(8.dp)
+                                RoundedCornerShape(6.dp)
                             )
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = file.name.uppercase() + (if (file.isModified) " *" else ""),
                             fontFamily = FontFamily.Monospace,
                             color = if (isSelected) PyTextPrimary else PyTextSecondary,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 11.sp
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -123,76 +160,151 @@ fun MobileIdeScreen(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onUndo, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo", tint = PyTextSecondary, modifier = Modifier.size(18.dp))
+                IconButton(onClick = onUndo, modifier = Modifier.size(30.dp)) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.Undo,
+                        contentDescription = "Undo",
+                        tint = PyTextSecondary,
+                        modifier = Modifier.size(17.dp)
+                    )
                 }
-                IconButton(onClick = onRedo, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo", tint = PyTextSecondary, modifier = Modifier.size(18.dp))
+                IconButton(onClick = onRedo, modifier = Modifier.size(30.dp)) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.Redo,
+                        contentDescription = "Redo",
+                        tint = PyTextSecondary,
+                        modifier = Modifier.size(17.dp)
+                    )
                 }
-                IconButton(onClick = { showSearchBar = !showSearchBar }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.Search, contentDescription = "Find & Replace", tint = if (showSearchBar) PySignalOrange else PyTextSecondary, modifier = Modifier.size(18.dp))
-                }
-                if (onOpenFiles != null) {
-                    IconButton(onClick = onOpenFiles, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.FolderOpen, contentDescription = "Files", tint = PyTextSecondary, modifier = Modifier.size(18.dp))
-                    }
+                IconButton(onClick = { showSearchBar = !showSearchBar }, modifier = Modifier.size(30.dp)) {
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = "Find & Replace",
+                        tint = if (showSearchBar) PySignalOrange else PyTextSecondary,
+                        modifier = Modifier.size(17.dp)
+                    )
                 }
                 IconButton(
                     onClick = {
-                        activeTab = IdeBottomTab.AI
-                        showBottomPanel = true
+                        activePanel = if (activePanel == IdeWorkspacePanel.AI) {
+                            IdeWorkspacePanel.NONE
+                        } else {
+                            IdeWorkspacePanel.AI
+                        }
                     },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(30.dp)
                 ) {
                     Icon(
                         Icons.Default.Psychology,
                         contentDescription = "AI Mentor",
-                        tint = if (showBottomPanel && activeTab == IdeBottomTab.AI) PySignalOrange else PySoftAmber,
-                        modifier = Modifier.size(18.dp)
+                        tint = if (activePanel == IdeWorkspacePanel.AI) PySignalOrange else PySoftAmber,
+                        modifier = Modifier.size(17.dp)
                     )
                 }
-                IconButton(
-                    onClick = { showBottomPanel = !showBottomPanel },
-                    modifier = Modifier.size(32.dp)
+                Box {
+                    IconButton(onClick = { showOverflowMenu = true }, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            Icons.Default.MoreVert,
+                            contentDescription = "More Actions",
+                            tint = PyTextSecondary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showOverflowMenu,
+                        onDismissRequest = { showOverflowMenu = false },
+                        containerColor = PyCardElevated
+                    ) {
+                        if (onOpenFiles != null) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text("FILES", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = PyTextPrimary)
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.FolderOpen, contentDescription = null, tint = PyTextSecondary, modifier = Modifier.size(16.dp))
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenFiles()
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "AUTO-PAIR: ${if (state.autoPairEnabled) "ON" else "OFF"}",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    color = if (state.autoPairEnabled) PySignalOrange else PyTextPrimary
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.Code, contentDescription = null, tint = PyTextSecondary, modifier = Modifier.size(16.dp))
+                            },
+                            onClick = {
+                                showOverflowMenu = false
+                                onToggleAutoPair()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text("TERMINAL", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = PyTextPrimary)
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.Terminal, contentDescription = null, tint = PyTextSecondary, modifier = Modifier.size(16.dp))
+                            },
+                            onClick = {
+                                showOverflowMenu = false
+                                activePanel = if (activePanel == IdeWorkspacePanel.TERMINAL) IdeWorkspacePanel.NONE else IdeWorkspacePanel.TERMINAL
+                            }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(2.dp))
+                val runBg = if (state.isRunning) PyStatusError else PySignalOrange
+                Row(
+                    modifier = Modifier
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(runBg)
+                        .clickable {
+                            if (state.isRunning) {
+                                onStopCode()
+                            } else {
+                                activePanel = IdeWorkspacePanel.TERMINAL
+                                onRunCode()
+                            }
+                        }
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
-                        Icons.Default.Terminal,
-                        contentDescription = "Terminal",
-                        tint = if (showBottomPanel && activeTab != IdeBottomTab.AI) PySignalOrange else PyTextSecondary,
-                        modifier = Modifier.size(18.dp)
+                        if (state.isRunning) Icons.Default.Stop else Icons.Default.PlayArrow,
+                        contentDescription = if (state.isRunning) "Stop" else "Run",
+                        tint = PyTextPrimary,
+                        modifier = Modifier.size(15.dp)
                     )
-                }
-                if (state.isRunning) {
-                    PyButton(
-                        text = "Stop",
-                        onClick = onStopCode,
-                        isDestructive = true,
-                        icon = Icons.Default.Stop,
-                        modifier = Modifier.height(34.dp)
-                    )
-                } else {
-                    PyButton(
-                        text = "Run",
-                        onClick = {
-                            showBottomPanel = true
-                            activeTab = IdeBottomTab.TERMINAL
-                            onRunCode()
-                        },
-                        icon = Icons.Default.PlayArrow,
-                        modifier = Modifier.height(34.dp)
+                    Text(
+                        text = if (state.isRunning) "STOP" else "RUN",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = PyTextPrimary,
+                        letterSpacing = 0.6.sp
                     )
                 }
             }
         }
 
         // Collapsible Find & Replace Bar
-        if (showSearchBar) {
+        AnimatedVisibility(visible = showSearchBar) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(PyCardBackground)
                     .border(1.dp, PySurfaceBorderSubtle)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -212,11 +324,11 @@ fun MobileIdeScreen(
                     textStyle = PyCodeStyle.copy(fontSize = 12.sp),
                     modifier = Modifier.weight(1f)
                 )
-                PyButton(text = "Replace", onClick = onReplaceNext, isPrimary = false, modifier = Modifier.height(36.dp))
+                PyButton(text = "Replace", onClick = onReplaceNext, isPrimary = false, modifier = Modifier.height(34.dp))
             }
         }
 
-        // Authoritative Single-Source-of-Truth Code Editor
+        // Primary Authoritative Single-Source-of-Truth Code Editor
         val activeTfv = state.activeFile?.textFieldValue ?: TextFieldValue("")
         val lines = activeTfv.text.lines()
 
@@ -230,11 +342,10 @@ fun MobileIdeScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .horizontalScroll(rememberScrollState())
-                    .padding(10.dp)
+                    .padding(horizontal = 8.dp, vertical = 8.dp)
             ) {
                 Column(
-                    modifier = Modifier.padding(end = 12.dp),
+                    modifier = Modifier.padding(end = 10.dp),
                     horizontalAlignment = Alignment.End
                 ) {
                     lines.indices.forEach { idx ->
@@ -256,27 +367,41 @@ fun MobileIdeScreen(
                         .fillMaxHeight()
                         .background(PySurfaceBorderSubtle)
                 )
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(10.dp))
 
-                BasicTextField(
-                    value = activeTfv,
-                    onValueChange = onTextFieldValueChange,
-                    textStyle = PyCodeStyle.copy(color = PyTextPrimary),
-                    cursorBrush = SolidColor(PySignalOrange),
+                Box(
                     modifier = Modifier
-                        .widthIn(min = 600.dp)
-                        .focusRequester(editorFocusRequester),
-                    visualTransformation = {
-                        TransformedText(
-                            PythonSyntaxHighlighter.highlight(it.text),
-                            OffsetMapping.Identity
-                        )
-                    }
-                )
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    BasicTextField(
+                        value = activeTfv,
+                        onValueChange = onTextFieldValueChange,
+                        textStyle = PyCodeStyle.copy(color = PyTextPrimary),
+                        cursorBrush = SolidColor(PySignalOrange),
+                        modifier = Modifier
+                            .widthIn(min = 600.dp)
+                            .focusRequester(editorFocusRequester)
+                            .onFocusChanged { focusState ->
+                                if (focusState.isFocused) {
+                                    aiInputFocused = false
+                                    if (isImeVisible && activePanel != IdeWorkspacePanel.NONE) {
+                                        activePanel = IdeWorkspacePanel.NONE
+                                    }
+                                }
+                            },
+                        visualTransformation = {
+                            TransformedText(
+                                PythonSyntaxHighlighter.highlight(it.text),
+                                OffsetMapping.Identity
+                            )
+                        }
+                    )
+                }
             }
         }
 
-        // Smart Python Programming Toolbar (inserts at exact cursor & retains editor focus)
+        // Compact Programming Shortcut Toolbar (sits directly above keyboard when IME is open)
         PySymbolKeyboardBar(
             autoPairEnabled = state.autoPairEnabled,
             onToggleAutoPair = {
@@ -289,27 +414,31 @@ fun MobileIdeScreen(
             }
         )
 
-        // Collapsible Bottom Panel (OUTPUT, TERMINAL, PROBLEMS, AI)
-        if (showBottomPanel || state.isRunning) {
+        // Collapsible Bottom Workspace:
+        // - When collapsed & keyboard closed: minimal 32.dp tab strip (OUTPUT | TERMINAL | PROBLEMS | AI)
+        // - When open: compact proportional panel with expand/collapse controls
+        if (activePanel != IdeWorkspacePanel.NONE) {
+            val panelMaxHeight = if (isPanelExpanded) 300.dp else 190.dp
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 120.dp, max = panelMaxHeight)
                     .background(PyBackgroundSecondary)
                     .border(1.dp, PySurfaceBorder)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        IdeBottomTab.values().forEach { tab ->
-                            val selected = activeTab == tab
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        workspaceTabs.forEach { tab ->
+                            val selected = activePanel == tab
                             Column(
                                 modifier = Modifier
-                                    .clickable { activeTab = tab }
+                                    .clickable { activePanel = tab }
                                     .padding(horizontal = 4.dp, vertical = 2.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
@@ -325,7 +454,7 @@ fun MobileIdeScreen(
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Box(
                                         modifier = Modifier
-                                            .width(24.dp)
+                                            .width(22.dp)
                                             .height(2.dp)
                                             .background(PySignalOrange)
                                     )
@@ -334,52 +463,124 @@ fun MobileIdeScreen(
                         }
                     }
 
-                    IconButton(
-                        onClick = { showBottomPanel = false },
-                        modifier = Modifier.size(26.dp)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Collapse", tint = PyTextSecondary)
-                    }
-                }
-
-                if (activeTab == IdeBottomTab.AI) {
-                    InlineIdeAiMentorPanel(
-                        fileName = state.activeFile?.name ?: "main.py",
-                        cursorLine = state.cursorLineNumber,
-                        selectedCode = state.selectedText,
-                        hasErrors = state.terminalOutput.contains("Error") || (state.exitCode != null && state.exitCode != 0),
-                        isModelReady = isModelReady,
-                        tutorState = tutorState,
-                        onQuickAction = onAskAiMentor,
-                        onCopyCode = { code -> clipboard.setText(AnnotatedString(code)) },
-                        onInsertAtCursor = { code ->
-                            onInsertShortcut(code)
-                            editorFocusRequester.requestFocus()
-                        },
-                        onPreviewDiff = { proposed ->
-                            onProposeAiDiff(activeTfv.text, proposed, "AI Mentor proposed code change (review before applying)")
+                        IconButton(
+                            onClick = { isPanelExpanded = !isPanelExpanded },
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(
+                                if (isPanelExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+                                contentDescription = if (isPanelExpanded) "Compact Panel" else "Expand Panel",
+                                tint = PyTextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
-                    )
-                } else {
-                    val filteredOutput = when (activeTab) {
-                        IdeBottomTab.PROBLEMS -> state.terminalOutput.lines()
-                            .filter { it.contains("stderr:") || it.contains("Error") || it.contains("[ERROR]") || it.contains("line ") }
-                            .joinToString("\n")
-                            .ifBlank { "No problems detected." }
-                        else -> state.terminalOutput
+                        IconButton(
+                            onClick = {
+                                activePanel = IdeWorkspacePanel.NONE
+                                aiInputFocused = false
+                            },
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Collapse Panel",
+                                tint = PyTextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+
+                when (activePanel) {
+                    IdeWorkspacePanel.AI -> {
+                        InlineIdeAiMentorPanel(
+                            fileName = state.activeFile?.name ?: "main.py",
+                            cursorLine = state.cursorLineNumber,
+                            selectedCode = state.selectedText,
+                            hasErrors = state.terminalOutput.contains("Error") || (state.exitCode != null && state.exitCode != 0),
+                            isModelReady = isModelReady,
+                            tutorState = tutorState,
+                            onQuickAction = onAskAiMentor,
+                            onCopyCode = { code -> clipboard.setText(AnnotatedString(code)) },
+                            onInsertAtCursor = { code ->
+                                onInsertShortcut(code)
+                                editorFocusRequester.requestFocus()
+                            },
+                            onPreviewDiff = { proposed ->
+                                onProposeAiDiff(activeTfv.text, proposed, "AI Mentor proposed code change (review before applying)")
+                            },
+                            onInputFocusChanged = { focused -> aiInputFocused = focused },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        )
                     }
 
-                    PyTerminalConsole(
-                        output = filteredOutput,
-                        onStopExecution = onStopCode,
-                        isRunning = state.isRunning,
-                        exitCode = state.exitCode,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(175.dp)
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                    IdeWorkspacePanel.OUTPUT,
+                    IdeWorkspacePanel.TERMINAL,
+                    IdeWorkspacePanel.PROBLEMS -> {
+                        val filteredOutput = when (activePanel) {
+                            IdeWorkspacePanel.PROBLEMS -> state.terminalOutput.lines()
+                                .filter { it.contains("stderr:") || it.contains("Error") || it.contains("[ERROR]") || it.contains("line ") }
+                                .joinToString("\n")
+                                .ifBlank { "No problems detected." }
+                            else -> state.terminalOutput
+                        }
+
+                        PyTerminalConsole(
+                            output = filteredOutput,
+                            onStopExecution = onStopCode,
+                            isRunning = state.isRunning,
+                            exitCode = state.exitCode,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+
+                    IdeWorkspacePanel.NONE -> Unit
                 }
+            }
+        } else if (!isImeVisible) {
+            // Minimal Collapsed Bottom Workspace Strip (when keyboard is closed)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(32.dp)
+                    .background(PyBackgroundSecondary)
+                    .border(1.dp, PySurfaceBorderSubtle)
+                    .padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    workspaceTabs.forEach { tab ->
+                        Text(
+                            text = tab.label,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (tab == IdeWorkspacePanel.AI) PySoftAmber else PyTextSecondary,
+                            letterSpacing = 0.8.sp,
+                            modifier = Modifier
+                                .clickable { activePanel = tab }
+                                .padding(vertical = 4.dp)
+                        )
+                    }
+                }
+                Icon(
+                    Icons.Default.KeyboardArrowUp,
+                    contentDescription = "Open Workspace Panel",
+                    tint = PyTextMuted,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clickable { activePanel = IdeWorkspacePanel.TERMINAL }
+                )
             }
         }
 
@@ -425,15 +626,16 @@ private fun InlineIdeAiMentorPanel(
     onQuickAction: (TutorMode, String) -> Unit,
     onCopyCode: (String) -> Unit,
     onInsertAtCursor: (String) -> Unit,
-    onPreviewDiff: (String) -> Unit
+    onPreviewDiff: (String) -> Unit,
+    onInputFocusChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    var customPrompt by remember { mutableStateOf("") }
+
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(220.dp)
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+        modifier = modifier.padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
-        // Status strip
+        // Compact Status Strip
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -443,64 +645,71 @@ private fun InlineIdeAiMentorPanel(
                 text = "AI MENTOR · ${tutorState.currentMode.title.uppercase()} · $fileName:$cursorLine",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
-                color = PyTextSecondary
+                color = PyTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
+            Spacer(modifier = Modifier.width(6.dp))
             PyBadge(
-                text = if (isModelReady) "LOCAL MODEL: ACTIVE" else "MODEL: UNLOADED",
+                text = if (isModelReady) "READY" else "UNLOADED",
                 color = if (isModelReady) PyStatusSuccess else PyTextMuted
             )
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
-        // Quick Action Chips
-        val quickActions = listOf(
-            Triple("Explain my code", TutorMode.EXPLAIN, "Explain what this code does line by line."),
-            Triple("Give me a hint", TutorMode.HINT, "Give me a hint without showing the full answer."),
-            Triple("Help debug", TutorMode.DEBUG, "Help me diagnose any bug or error in my code."),
-            Triple("Teach concept", TutorMode.LEARN, "Teach the main Python concept used here."),
-            Triple("Review my code", TutorMode.REVIEW, "Review my code for readability and improvements."),
-            Triple("Quiz me", TutorMode.QUIZ, "Ask me a short question about my code.")
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+        // Scrollable LazyRow Quick Action Chips (never overflows horizontally)
+        val quickActions = remember {
+            listOf(
+                Triple("Explain", TutorMode.EXPLAIN, "Explain what this code does line by line."),
+                Triple("Hint", TutorMode.HINT, "Give me a hint without showing the full answer."),
+                Triple("Debug", TutorMode.DEBUG, "Help me diagnose any bug or error in my code."),
+                Triple("Teach", TutorMode.LEARN, "Teach the main Python concept used here."),
+                Triple("Review", TutorMode.REVIEW, "Review my code for readability and improvements."),
+                Triple("Quiz", TutorMode.QUIZ, "Ask me a short question about my code.")
+            )
+        }
+
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            quickActions.forEach { (label, mode, prompt) ->
+            items(quickActions) { (label, mode, prompt) ->
+                val highlight = hasErrors && mode == TutorMode.DEBUG
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .background(PyCardElevated)
                         .border(
                             1.dp,
-                            if (hasErrors && mode == TutorMode.DEBUG) PySignalOrange else PySurfaceBorder,
+                            if (highlight) PySignalOrange else PySurfaceBorder,
                             RoundedCornerShape(6.dp)
                         )
                         .clickable { onQuickAction(mode, prompt) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
                         text = label.uppercase(),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
-                        color = if (hasErrors && mode == TutorMode.DEBUG) PySignalOrange else PyTextPrimary
+                        fontWeight = FontWeight.Medium,
+                        color = if (highlight) PySignalOrange else PyTextPrimary
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
-        // Latest AI response or unloaded notice
+        // Compact AI Response / Unloaded Notice
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(6.dp))
                 .background(PyCardBackground)
-                .border(1.dp, PySurfaceBorderSubtle, RoundedCornerShape(8.dp))
+                .border(1.dp, PySurfaceBorderSubtle, RoundedCornerShape(6.dp))
                 .padding(8.dp)
                 .verticalScroll(rememberScrollState())
         ) {
@@ -509,8 +718,10 @@ private fun InlineIdeAiMentorPanel(
             when {
                 !isModelReady -> {
                     Text(
-                        text = "Local AI model not loaded. Download or load a compatible model in HOME -> MODELS to enable offline mentoring.",
-                        style = PyTypography.bodyMedium,
+                        text = "LOCAL MODEL NOT READY — Download or load a compatible model from the Models screen to enable offline mentoring.",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
                         color = PyTextSecondary
                     )
                 }
@@ -520,13 +731,13 @@ private fun InlineIdeAiMentorPanel(
                 lastAssistant == null -> {
                     Text(
                         text = if (selectedCode.isNotBlank()) "Selected ${selectedCode.length} chars. Tap an action above to learn or debug."
-                        else "Tap a quick action above to get offline mentoring for $fileName (line $cursorLine).",
+                        else "Tap a quick action above or ask below about $fileName (line $cursorLine).",
                         style = PyTypography.bodyMedium,
                         color = PyTextSecondary
                     )
                 }
                 else -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = lastAssistant.content.replace(Regex("<think>[\\s\\S]*?</think>"), "").trim(),
                             style = PyTypography.bodyMedium,
@@ -536,18 +747,92 @@ private fun InlineIdeAiMentorPanel(
                         if (codeMatch != null) {
                             val snippet = codeMatch.groupValues[1].trim()
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = { onCopyCode(snippet) }) {
-                                    Text("COPY", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = PyTextSecondary)
-                                }
-                                TextButton(onClick = { onInsertAtCursor(snippet) }) {
-                                    Text("INSERT", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = PySignalOrange)
-                                }
-                                TextButton(onClick = { onPreviewDiff(snippet) }) {
-                                    Text("PREVIEW", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = PySoftAmber)
-                                }
+                                Text(
+                                    text = "COPY",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PyTextSecondary,
+                                    modifier = Modifier
+                                        .clickable { onCopyCode(snippet) }
+                                        .padding(vertical = 2.dp, horizontal = 4.dp)
+                                )
+                                Text(
+                                    text = "INSERT",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PySignalOrange,
+                                    modifier = Modifier
+                                        .clickable { onInsertAtCursor(snippet) }
+                                        .padding(vertical = 2.dp, horizontal = 4.dp)
+                                )
+                                Text(
+                                    text = "PREVIEW",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PySoftAmber,
+                                    modifier = Modifier
+                                        .clickable { onPreviewDiff(snippet) }
+                                        .padding(vertical = 2.dp, horizontal = 4.dp)
+                                )
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Compact Prompt Input inside AI panel
+        if (isModelReady) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(PyCardBackground)
+                    .border(1.dp, PySurfaceBorder, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    if (customPrompt.isEmpty()) {
+                        Text(
+                            text = "Ask AI Mentor about $fileName...",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = PyTextMuted
+                        )
+                    }
+                    BasicTextField(
+                        value = customPrompt,
+                        onValueChange = { customPrompt = it },
+                        singleLine = true,
+                        textStyle = PyCodeStyle.copy(fontSize = 12.sp, color = PyTextPrimary),
+                        cursorBrush = SolidColor(PySignalOrange),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { onInputFocusChanged(it.isFocused) }
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        val trimmed = customPrompt.trim()
+                        if (trimmed.isNotEmpty()) {
+                            onQuickAction(TutorMode.LEARN, trimmed)
+                            customPrompt = ""
+                        }
+                    },
+                    modifier = Modifier.size(26.dp)
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "Send to AI Mentor",
+                        tint = if (customPrompt.isNotBlank()) PySignalOrange else PyTextMuted,
+                        modifier = Modifier.size(15.dp)
+                    )
                 }
             }
         }

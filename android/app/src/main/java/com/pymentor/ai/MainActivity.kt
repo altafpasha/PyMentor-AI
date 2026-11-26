@@ -369,6 +369,7 @@ fun MainAppScaffold() {
                                 )
                             },
                             onModeChange = { tutorOrchestrator.setMode(it) },
+                            onDraftChange = { tutorOrchestrator.updateDraftInput(it) },
                             onStopGeneration = { tutorOrchestrator.stopGeneration() },
                             onClearChat = { tutorOrchestrator.clearChat() },
                             onNextHint = { tutorOrchestrator.incrementHintLevel() },

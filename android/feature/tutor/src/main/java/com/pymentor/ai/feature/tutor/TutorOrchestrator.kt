@@ -1,14 +1,19 @@
 package com.pymentor.ai.feature.tutor
 
+import com.pymentor.ai.prompts.PromptTemplates
+import com.pymentor.ai.prompts.TutorMode
 import com.pymentor.ai.runtime.AiInferenceEngine
 import com.pymentor.ai.runtime.EngineState
 import com.pymentor.ai.runtime.InferenceParams
-import com.pymentor.ai.prompts.PromptTemplates
-import com.pymentor.ai.prompts.TutorMode
-import kotlinx.coroutines.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 data class ChatMessage(
@@ -22,6 +27,7 @@ data class ChatMessage(
 data class TutorChatState(
     val currentMode: TutorMode = TutorMode.LEARN,
     val messages: List<ChatMessage> = emptyList(),
+    val draftInput: String = "",
     val isGenerating: Boolean = false,
     val hintLevel: Int = 1,
     val error: String? = null
@@ -42,9 +48,17 @@ class TutorOrchestrator(
         _uiState.value = _uiState.value.copy(currentMode = mode, hintLevel = 1)
     }
 
+    fun updateDraftInput(text: String) {
+        _uiState.value = _uiState.value.copy(draftInput = text)
+    }
+
     fun incrementHintLevel() {
         val current = _uiState.value.hintLevel
         _uiState.value = _uiState.value.copy(hintLevel = (current + 1).coerceAtMost(3))
+    }
+
+    fun resetHintLevel() {
+        _uiState.value = _uiState.value.copy(hintLevel = 1)
     }
 
     fun sendMessage(
@@ -55,26 +69,44 @@ class TutorOrchestrator(
         selectedCode: String = "",
         errorOutput: String = ""
     ) {
-        if (userText.isBlank()) return
+        val trimmed = userText.trim()
+        if (trimmed.isEmpty() || _uiState.value.isGenerating) return
+
         if (inferenceEngine.state.value != EngineState.Ready) {
-            _uiState.value = _uiState.value.copy(error = "No local AI model loaded. Download or load a compatible model in the Models catalog.")
+            _uiState.value = _uiState.value.copy(
+                error = "No local AI model loaded. Download or load a compatible model from Models to chat offline."
+            )
             return
         }
 
-        val userMsg = ChatMessage(sender = "user", content = userText)
+        // Capture prior conversation history BEFORE appending the new turn
+        val priorHistory = _uiState.value.messages
+            .filter { it.content.isNotBlank() }
+            .map { it.sender to it.content }
+
+        val userMsg = ChatMessage(sender = "user", content = trimmed)
         val assistantMsgId = UUID.randomUUID().toString()
-        val initialAssistantMsg = ChatMessage(id = assistantMsgId, sender = "assistant", content = "", isStreaming = true)
+        val initialAssistantMsg = ChatMessage(
+            id = assistantMsgId,
+            sender = "assistant",
+            content = "",
+            isStreaming = true
+        )
 
         val updatedMessages = _uiState.value.messages + userMsg + initialAssistantMsg
-        _uiState.value = _uiState.value.copy(messages = updatedMessages, isGenerating = true, error = null)
+        _uiState.value = _uiState.value.copy(
+            messages = updatedMessages,
+            draftInput = "",
+            isGenerating = true,
+            error = null
+        )
 
-        val historyPairs = _uiState.value.messages.map { it.sender to it.content }
         val prompt = PromptTemplates.buildPrompt(
             mode = _uiState.value.currentMode,
-            userMessage = userText,
+            userMessage = trimmed,
             contextCode = contextCode,
             hintLevel = _uiState.value.hintLevel,
-            chatHistory = historyPairs,
+            chatHistory = priorHistory,
             fileName = fileName,
             cursorLine = cursorLine,
             selectedCode = selectedCode,
@@ -95,13 +127,23 @@ class TutorOrchestrator(
                         }
                     )
                 }
+            } catch (_: CancellationException) {
+                // Normal cancellation via stopGeneration()
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     error = e.localizedMessage ?: "Generation interrupted",
-                    isGenerating = false
+                    isGenerating = false,
+                    messages = _uiState.value.messages.map { msg ->
+                        if (msg.id == assistantMsgId) msg.copy(isStreaming = false) else msg
+                    }
                 )
             } finally {
-                _uiState.value = _uiState.value.copy(isGenerating = false)
+                _uiState.value = _uiState.value.copy(
+                    isGenerating = false,
+                    messages = _uiState.value.messages.map { msg ->
+                        if (msg.id == assistantMsgId) msg.copy(isStreaming = false) else msg
+                    }
+                )
             }
         }
     }
@@ -119,6 +161,10 @@ class TutorOrchestrator(
 
     fun clearChat() {
         stopGeneration()
-        _uiState.value = _uiState.value.copy(messages = emptyList(), error = null)
+        _uiState.value = _uiState.value.copy(
+            messages = emptyList(),
+            hintLevel = 1,
+            error = null
+        )
     }
 }

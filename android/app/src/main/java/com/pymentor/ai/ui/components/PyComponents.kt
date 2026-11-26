@@ -6,12 +6,15 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,24 +30,19 @@ import androidx.compose.ui.unit.sp
 import com.pymentor.ai.ui.theme.*
 
 /**
- * Original PyMentor AI Brand Logo Mark (vector geometric P + code chevron + AI core node).
+ * Original PyMentor AI Brand Logo Mark (Signal Orange industrial theme matching app UI).
  */
 @Composable
 fun PyMentorLogoMark(
     modifier: Modifier = Modifier,
     size: androidx.compose.ui.unit.Dp = 34.dp
 ) {
-    val mintHighlight = Color(0xFF36F5B3)
-    val emeraldMid = Color(0xFF12D995)
-    val darkForest = Color(0xFF071A13)
-    val tealBorder = Color(0xFF064E40)
-
     Box(
         modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(10.dp))
-            .background(darkForest)
-            .border(1.dp, tealBorder, RoundedCornerShape(10.dp)),
+            .background(PyCardBackground)
+            .border(1.dp, PyMutedOrange, RoundedCornerShape(10.dp)),
         contentAlignment = Alignment.Center
     ) {
         androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize().padding(6.dp)) {
@@ -53,7 +51,7 @@ fun PyMentorLogoMark(
 
             // Vertical P-stem
             drawRect(
-                color = mintHighlight,
+                color = PySignalOrange,
                 topLeft = androidx.compose.ui.geometry.Offset(w * 0.14f, h * 0.08f),
                 size = androidx.compose.ui.geometry.Size(w * 0.18f, h * 0.84f)
             )
@@ -74,11 +72,11 @@ fun PyMentorLogoMark(
                 lineTo(w * 0.32f, h * 0.25f)
                 close()
             }
-            drawPath(path = bowl, color = emeraldMid)
+            drawPath(path = bowl, color = PySoftAmber)
 
             // Computational AI node dot
             drawCircle(
-                color = mintHighlight,
+                color = PySignalOrange,
                 radius = w * 0.11f,
                 center = androidx.compose.ui.geometry.Offset(w * 0.68f, h * 0.80f)
             )
@@ -281,8 +279,8 @@ fun PyProgressBar(
 }
 
 /**
- * Mobile Coding Keyboard Symbols Bar.
- * Provides quick access to Python symbols, indentation, and auto-pair toggle.
+ * Compact, mobile-optimized horizontal programming shortcut toolbar using LazyRow.
+ * Maps short labels (TAB, IND, OUT) to IdeViewModel shortcut actions.
  */
 @Composable
 fun PySymbolKeyboardBar(
@@ -291,61 +289,96 @@ fun PySymbolKeyboardBar(
     onToggleAutoPair: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val symbols = listOf(
-        "Tab", "Indent", "Dedent",
-        ":", "=", "+", "-", "*", "/", "%",
-        "(", ")", "[", "]", "{", "}",
-        "_", ",", ".", "<", ">", "!", "&", "|", "@", "#", "'", "\""
-    )
-    Row(
+    val shortcuts = remember {
+        listOf(
+            "TAB" to "Tab",
+            "IND" to "Indent",
+            "OUT" to "Dedent",
+            ":" to ":",
+            "=" to "=",
+            "(" to "(",
+            ")" to ")",
+            "[" to "[",
+            "]" to "]",
+            "{" to "{",
+            "}" to "}",
+            "\"" to "\"",
+            "'" to "'",
+            "+" to "+",
+            "-" to "-",
+            "*" to "*",
+            "/" to "/",
+            "%" to "%",
+            "_" to "_",
+            "," to ",",
+            "." to ".",
+            "<" to "<",
+            ">" to ">",
+            "!" to "!",
+            "&" to "&",
+            "|" to "|",
+            "@" to "@",
+            "#" to "#"
+        )
+    }
+
+    LazyRow(
         modifier = modifier
             .fillMaxWidth()
             .background(PyBackgroundSecondary)
             .border(1.dp, PySurfaceBorderSubtle)
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 6.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(vertical = 4.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onToggleAutoPair != null) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (autoPairEnabled) PySignalOrange.copy(alpha = 0.18f) else PyCardElevated)
-                    .border(
-                        1.dp,
-                        if (autoPairEnabled) PySignalOrange else PySurfaceBorder,
-                        RoundedCornerShape(8.dp)
+            item(key = "pair_toggle") {
+                Box(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (autoPairEnabled) PySignalOrange.copy(alpha = 0.16f) else PyCardElevated)
+                        .border(
+                            1.dp,
+                            if (autoPairEnabled) PySignalOrange else PySurfaceBorder,
+                            RoundedCornerShape(6.dp)
+                        )
+                        .clickable { onToggleAutoPair() }
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "PAIR",
+                        color = if (autoPairEnabled) PySignalOrange else PyTextMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp
                     )
-                    .clickable { onToggleAutoPair() }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (autoPairEnabled) "PAIR:ON" else "PAIR:OFF",
-                    color = if (autoPairEnabled) PySignalOrange else PyTextMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp
-                )
+                }
             }
         }
-        symbols.forEach { sym ->
+
+        items(shortcuts, key = { it.first }) { (label, action) ->
+            val isControl = label in setOf("TAB", "IND", "OUT", ":")
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .height(34.dp)
+                    .defaultMinSize(minWidth = 34.dp)
+                    .clip(RoundedCornerShape(6.dp))
                     .background(PyCardElevated)
-                    .border(1.dp, PySurfaceBorder, RoundedCornerShape(8.dp))
-                    .clickable { onSymbolClick(sym) }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .border(1.dp, PySurfaceBorder, RoundedCornerShape(6.dp))
+                    .clickable { onSymbolClick(action) }
+                    .padding(horizontal = 9.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = sym,
-                    color = if (sym in setOf("Tab", "Indent", "Dedent", ":")) PySignalOrange else PyTextPrimary,
+                    text = label,
+                    color = if (isControl) PySignalOrange else PyTextPrimary,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
+                    fontSize = 12.sp,
+                    maxLines = 1
                 )
             }
         }

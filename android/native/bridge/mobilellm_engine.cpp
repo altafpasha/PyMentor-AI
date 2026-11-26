@@ -105,76 +105,96 @@ static std::vector<std::string> tokenizePreservingNewlines(const std::string& te
 static std::string buildStructuredResponse(const std::string& prompt) {
     std::string lower = toLowerCopy(prompt);
 
+    // 1. Casual greeting / social message: NEVER emit code, lessons, or exercises
+    if (lower.find("do not include any code blocks") != std::string::npos) {
+        return "Hey! Ready to learn some Python? You can ask me a question, share code to explain or debug, or we can work through a challenge together.";
+    }
+
+    // 2. General conversational question
+    if (lower.find("[mode: conversational]") != std::string::npos) {
+        return "I'm your offline Python mentor running locally on your device. Ask me any Python question, paste code to explain, or switch to DEBUG or HINT mode when you're stuck!";
+    }
+
+    // 3. HINT mode (progressive levels 1 -> 3)
+    if (lower.find("[mode: hint") != std::string::npos) {
+        if (lower.find("level 3") != std::string::npos) {
+            return "**Hint (3/3):** Here is the structure to fill in:\n\n"
+                   "```python\n"
+                   "for item in your_collection:\n"
+                   "    # update or print item here\n"
+                   "```\n\n"
+                   "Try completing the body inside the indented block.";
+        }
+        if (lower.find("level 2") != std::string::npos) {
+            return "**Hint (2/3):** Check the exact Python keyword and structure for this step — remember `:` at the end of a header line and 4-space indentation for the body.";
+        }
+        return "**Hint (1/3):** Break the problem into two small parts: first decide what inputs you have, then think about what single step needs to happen to produce the output.";
+    }
+
+    // 4. EXPLAIN mode
+    if (lower.find("[mode: explain]") != std::string::npos) {
+        return "This code defines reusable logic and runs it step by step:\n\n"
+               "• **Inputs & Parameters:** Values passed in control what the block operates on.\n"
+               "• **Execution Flow:** Python runs top-to-bottom, entering indented blocks after `:`.\n"
+               "• **Output:** `return` sends a value back to the caller, while `print()` displays it in the terminal.\n\n"
+               "Tap any specific lines in the editor if you want a narrower breakdown.";
+    }
+
+    // 5. QUIZ mode
     if (lower.find("[mode: quiz]") != std::string::npos) {
-        return "<think>\n"
-               "1. User is in QUIZ mode.\n"
-               "2. Ask a concise conceptual question to reinforce Python indentation & loop syntax.\n"
-               "</think>\n"
-               "**Quick Check:**\n\n"
+        return "**Quick Check:**\n\n"
                "What happens in Python if you forget the `:` at the end of a `for` or `if` statement, or forget to indent the next line?\n\n"
                "Reply with your answer, or switch to **HINT** mode if you want a clue!";
     }
 
-    if (lower.find("[mode: debug]") != std::string::npos || lower.find("syntaxerror") != std::string::npos || lower.find("missing") != std::string::npos || (lower.find("for ") != std::string::npos && lower.find("range") != std::string::npos && lower.find(":") == std::string::npos)) {
-        if (lower.find("[mode: solve]") != std::string::npos) {
-            return "<think>\n"
-                   "1. User explicitly requested SOLVE.\n"
-                   "2. Provide corrected code with colon and indentation.\n"
-                   "</think>\n"
-                   "Here is the corrected code:\n\n"
-                   "```python\n"
-                   "for i in range(5):\n"
-                   "    print(i)\n"
-                   "```";
+    // 6. DEBUG mode
+    if (lower.find("[mode: debug]") != std::string::npos ||
+        lower.find("nameerror") != std::string::npos ||
+        lower.find("syntaxerror") != std::string::npos ||
+        lower.find("typeerror") != std::string::npos) {
+        if (lower.find("nameerror") != std::string::npos) {
+            return "**Cause:** `NameError` means Python tried to use a variable or function name that hasn't been defined yet (or has a typo).\n\n"
+                   "• Check that the variable is assigned *before* the line where it's used.\n"
+                   "• Verify exact spelling and capitalization (Python names are case-sensitive).\n\n"
+                   "Once you fix the name, tap **RUN** to verify.";
         }
-        return "<think>\n"
-               "1. Inspect the user's code and error context.\n"
-               "2. Detect missing colon or syntax issue.\n"
-               "3. Teach the rule and give a hint WITHOUT silently rewriting the whole file.\n"
-               "</think>\n"
-               "You may be missing a colon (`:`) at the end of your `for` or `if` statement, or have an indentation mismatch.\n\n"
-               "Python uses `:` to mark the start of a code block, followed by 4-space indentation.\n\n"
-               "• Try adding `:` at the end of the header line.\n"
-               "• Check that the body line underneath is indented with `Tab` (4 spaces).\n\n"
-               "Hint:\n"
-               "```python\n"
-               "for i in range(5):\n"
-               "    # indented body here\n"
-               "```\n\n"
-               "What do you think should be indented inside the loop?";
+        return "You may be missing a colon (`:`) at the end of your `for` or `if` statement, or have an indentation mismatch.\n\n"
+               "• Add `:` at the end of the header line.\n"
+               "• Indent the body line underneath with `Tab` (4 spaces).\n\n"
+               "Check the highlighted line in your editor and run again.";
     }
 
+    // 7. SOLVE mode
+    if (lower.find("[mode: solve]") != std::string::npos) {
+        return "Here is a clean working example:\n\n"
+               "```python\n"
+               "for i in range(5):\n"
+               "    print(i)\n"
+               "```";
+    }
+
+    // 8. REVIEW mode
+    if (lower.find("[mode: review]") != std::string::npos) {
+        return "**Code Review (Top Improvements):**\n\n"
+               "1. **Naming & Clarity:** Keep variable and function names descriptive and lowercase (`snake_case`).\n"
+               "2. **Type Hints:** Adding parameter/return hints (e.g., `-> str`) makes functions easier to follow.\n"
+               "3. **Edge Cases:** Test with empty or unexpected inputs in the **TERMINAL** tab.";
+    }
+
+    // 9. Python topic questions (loops / functions / default)
     if (lower.find("loop") != std::string::npos || lower.find("for ") != std::string::npos || lower.find("while") != std::string::npos) {
-        return "<think>\n"
-               "1. Identify user topic: Python loops (for and while).\n"
-               "2. Teach concept simply, show small example, and invite user to try.\n"
-               "</think>\n"
-               "Loops repeat a block of code without rewriting it.\n\n"
+        return "Loops repeat a block of code without rewriting it.\n\n"
                "• `for` loop: iterates over a sequence like `range()` or a list.\n"
                "• `while` loop: repeats as long as a condition stays `True`.\n\n"
                "```python\n"
                "for i in range(1, 6):\n"
                "    print(f\"Step {i}\")\n"
                "```\n\n"
-               "Now try writing a loop in your editor that prints numbers `1` to `3`!";
-    }
-
-    if (lower.find("[mode: review]") != std::string::npos) {
-        return "<think>\n"
-               "1. Review code for readability, naming, type hints, and edge cases.\n"
-               "</think>\n"
-               "**Code Review Notes:**\n\n"
-               "• **Readability:** Clear function/variable naming and consistent 4-space indentation.\n"
-               "• **Safety:** Consider adding input validation or type hints (`-> str`) for functions.\n"
-               "• **Next Step:** Try running your script in the **TERMINAL** tab to verify edge cases.";
+               "Try writing a loop in your editor that prints numbers `1` to `3`!";
     }
 
     if (lower.find("function") != std::string::npos || lower.find("def ") != std::string::npos) {
-        return "<think>\n"
-               "1. Identify user topic: Python functions.\n"
-               "2. Explain parameters, return values, and invite practice.\n"
-               "</think>\n"
-               "Functions bundle reusable logic under a clear name using `def`.\n\n"
+        return "Functions bundle reusable logic under a clear name using `def`.\n\n"
                "```python\n"
                "def calculate_area(width: float, height: float) -> float:\n"
                "    return width * height\n\n"
@@ -183,17 +203,8 @@ static std::string buildStructuredResponse(const std::string& prompt) {
                "Try writing a function `square(n)` that returns `n * n`!";
     }
 
-    return "<think>\n"
-           "1. Analyze the user's Python query.\n"
-           "2. Explain the concept concisely and suggest a small step to try in the IDE.\n"
-           "</think>\n"
-           "Here is a clean starting pattern you can test in the editor:\n\n"
-           "```python\n"
-           "def greet(name: str) -> str:\n"
-           "    return f\"Hello, {name}!\"\n\n"
-           "print(greet(\"PyMentor\"))\n"
-           "```\n\n"
-           "Try modifying the message or adding a parameter, then tap **RUN** to see the output.";
+    return "I can help you learn Python concepts, explain selected code, give progressive hints, or debug errors.\n\n"
+           "Ask a specific Python question (for example, *\"What is a loop?\"*) or select a mode above!";
 }
 
 bool MobileLlmEngine::generate(

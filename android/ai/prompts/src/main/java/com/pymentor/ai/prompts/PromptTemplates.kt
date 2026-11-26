@@ -4,25 +4,168 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 enum class TutorMode(val title: String, val badge: String, val promptDescription: String) {
-    LEARN("Learn", "Teach", "Teach Python concepts step-by-step and encourage the user to write code themselves."),
+    LEARN("Learn", "Teach", "Teach Python concepts simply with small examples and encourage practice."),
     HINT("Hint", "Hints", "Give progressive hints without revealing the complete solution."),
-    EXPLAIN("Explain", "Explainer", "Explain selected Python code, line-by-line behavior, or error messages."),
-    DEBUG("Debug", "Debugger", "Diagnose errors, point to the exact line, and guide the user to fix it."),
-    REVIEW("Review", "Reviewer", "Review code for correctness, readability (PEP 8), and improvements."),
-    QUIZ("Quiz", "Quiz", "Ask a short question to test the user's understanding of their code or current lesson."),
-    SOLVE("Solve", "Solution", "Provide a complete corrected solution only when explicitly requested."),
-    CODE("Code", "Coder", "Write clean, idiomatic Python code with clear comments."),
+    EXPLAIN("Explain", "Explainer", "Explain selected code or the current file clearly without rewriting it."),
+    DEBUG("Debug", "Debugger", "Diagnose errors, explain why they happen, and guide toward a fix."),
+    REVIEW("Review", "Reviewer", "Review code for correctness, readability, and top improvements."),
+    QUIZ("Quiz", "Quiz", "Ask a short question to check understanding of Python or your code."),
+    SOLVE("Solve", "Solution", "Provide a complete working solution when explicitly requested."),
+    CODE("Code", "Coder", "Write clean, idiomatic Python code with brief explanations."),
     ASK("Ask", "Assistant", "General offline Python assistant.")
+}
+
+enum class ConversationIntent {
+    GREETING,
+    GENERAL_QUESTION,
+    PYTHON_QUESTION,
+    CODE_EXPLANATION,
+    DEBUG,
+    HINT_REQUEST,
+    CODE_GENERATION,
+    CODE_REVIEW,
+    QUIZ_REQUEST,
+    CONTINUATION,
+    UNCLEAR
+}
+
+object IntentClassifier {
+
+    private val greetingExact = setOf(
+        "hi", "hii", "hiii", "hello", "hey", "heyy", "yo", "sup",
+        "good morning", "good afternoon", "good evening", "good night",
+        "how are you", "how r u", "whats up", "what's up", "wassup",
+        "thanks", "thank you", "thx", "ty", "ok", "okay", "cool", "nice", "bye", "goodbye"
+    )
+
+    private val greetingPrefixes = listOf(
+        "hi ", "hello ", "hey ", "good morning", "good afternoon", "good evening",
+        "how are you", "what's up", "whats up"
+    )
+
+    private val pythonKeywords = listOf(
+        "python", "loop", "loops", "for ", "while ", "function", "def ", "class ",
+        "list", "dict", "dictionary", "tuple", "set", "string", "int", "float",
+        "boolean", "variable", "import", "module", "recursion", "lambda",
+        "comprehension", "decorator", "generator", "async", "await", "if ", "elif", "else",
+        "print(", "return", "range(", "len(", "syntax", "indentation", "oop", "inheritance"
+    )
+
+    private val debugKeywords = listOf(
+        "debug", "error", "traceback", "exception", "nameerror", "typeerror",
+        "syntaxerror", "valueerror", "indexerror", "keyerror", "attributeerror",
+        "indentationerror", "zerodivisionerror", "importerror", "modulenotfounderror",
+        "not working", "doesn't work", "doesnt work", "broken", "crash", "bug", "fix this", "fix my"
+    )
+
+    private val hintKeywords = listOf(
+        "hint", "clue", "nudge", "stuck", "help me start"
+    )
+
+    private val explainKeywords = listOf(
+        "explain this", "explain my code", "explain the code", "what does this",
+        "how does this code", "walk me through", "understand this code", "line by line"
+    )
+
+    private val reviewKeywords = listOf(
+        "review", "improve my code", "clean up", "pep8", "pep 8", "refactor", "best practice"
+    )
+
+    private val quizKeywords = listOf(
+        "quiz", "test me", "ask me a question", "check my understanding"
+    )
+
+    private val codeGenKeywords = listOf(
+        "write a ", "write me ", "generate ", "create a function", "create a script",
+        "implement ", "show me the solution", "full solution", "give me the code",
+        "solve this", "code for "
+    )
+
+    private val continuationWords = setOf(
+        "more", "continue", "next", "go on", "another", "another example", "why?", "why", "yes", "yeah"
+    )
+
+    fun classify(
+        userMessage: String,
+        mode: TutorMode = TutorMode.LEARN,
+        hasSelection: Boolean = false,
+        hasError: Boolean = false
+    ): ConversationIntent {
+        val normalized = userMessage.trim().lowercase()
+            .replace(Regex("[!.,?]+$"), "")
+            .trim()
+
+        if (normalized.isEmpty()) return ConversationIntent.UNCLEAR
+
+        val mentionsPythonOrCode = pythonKeywords.any { normalized.contains(it) } ||
+            debugKeywords.any { normalized.contains(it) } ||
+            codeGenKeywords.any { normalized.contains(it) }
+
+        // 1. Casual greetings & social messages must never trigger code generation
+        if (!mentionsPythonOrCode && (normalized in greetingExact || greetingPrefixes.any { normalized.startsWith(it) && normalized.length <= 40 })) {
+            return ConversationIntent.GREETING
+        }
+
+        // 2. Explicit intent keywords
+        if (hintKeywords.any { normalized.contains(it) }) return ConversationIntent.HINT_REQUEST
+        if (debugKeywords.any { normalized.contains(it) }) return ConversationIntent.DEBUG
+        if (quizKeywords.any { normalized.contains(it) }) return ConversationIntent.QUIZ_REQUEST
+        if (reviewKeywords.any { normalized.contains(it) }) return ConversationIntent.CODE_REVIEW
+        if (explainKeywords.any { normalized.contains(it) }) return ConversationIntent.CODE_EXPLANATION
+        if (codeGenKeywords.any { normalized.contains(it) }) return ConversationIntent.CODE_GENERATION
+
+        // 3. Mode-aligned context intents when user didn't ask an unrelated casual question
+        if (normalized in continuationWords) return ConversationIntent.CONTINUATION
+
+        if (mentionsPythonOrCode) {
+            return when {
+                mode == TutorMode.DEBUG && hasError -> ConversationIntent.DEBUG
+                mode == TutorMode.EXPLAIN && hasSelection -> ConversationIntent.CODE_EXPLANATION
+                mode == TutorMode.REVIEW -> ConversationIntent.CODE_REVIEW
+                mode == TutorMode.HINT -> ConversationIntent.HINT_REQUEST
+                else -> ConversationIntent.PYTHON_QUESTION
+            }
+        }
+
+        // 4. General questions
+        if (userMessage.trim().endsWith("?") ||
+            normalized.startsWith("what ") ||
+            normalized.startsWith("how ") ||
+            normalized.startsWith("why ") ||
+            normalized.startsWith("can you ") ||
+            normalized.startsWith("who ")
+        ) {
+            return ConversationIntent.GENERAL_QUESTION
+        }
+
+        // 5. Fallback to mode if non-trivial and user is actively working in a specific mode
+        return when {
+            normalized.length < 3 -> ConversationIntent.UNCLEAR
+            mode == TutorMode.DEBUG && hasError -> ConversationIntent.DEBUG
+            mode == TutorMode.EXPLAIN && hasSelection -> ConversationIntent.CODE_EXPLANATION
+            mode == TutorMode.HINT -> ConversationIntent.HINT_REQUEST
+            mode == TutorMode.REVIEW -> ConversationIntent.CODE_REVIEW
+            else -> ConversationIntent.GENERAL_QUESTION
+        }
+    }
 }
 
 object PromptTemplates {
 
-    private const val SYSTEM_BASE = """You are PyMentor AI, a patient, clear, and expert offline Python mentor running locally on the user's Android phone.
-Never assume internet access or cloud services.
-Your primary goal is to TEACH the user to write and understand Python themselves — do NOT dump complete solutions unless mode is SOLVE.
-Keep explanations concise, friendly, and mobile-readable.
-Format Python code inside ```python blocks.
-"""
+    private const val SYSTEM_BASE = """You are PyMentor, a friendly offline Python programming mentor inside a mobile Python IDE.
+Your purpose is to help users understand programming, develop problem-solving skills, and become independent programmers.
+You are conversational, patient, clear, encouraging, and technically accurate.
+You operate locally and privately on the user's device.
+
+Rules:
+- Respond naturally to greetings and casual messages.
+- Do not force Python lessons into casual conversation.
+- Do not generate code unless it is useful or requested.
+- Prefer teaching over giving away complete solutions.
+- Explain concepts in simple language and keep responses concise for mobile screens.
+- Never silently change the user's code.
+- Never claim to have executed code unless error output is provided.
+- Never expose hidden internal reasoning or <think> tags."""
 
     fun buildPrompt(
         mode: TutorMode,
@@ -35,80 +178,162 @@ Format Python code inside ```python blocks.
         selectedCode: String = "",
         errorOutput: String = ""
     ): String {
-        val modeInstruction = when (mode) {
-            TutorMode.LEARN -> """[MODE: LEARN]
-Teach clearly:
-1. Explain the concept simply.
-2. Show a small illustrative example (not the user's full homework).
-3. Explain the key lines.
-4. Ask the user to try writing a similar example."""
+        val intent = IntentClassifier.classify(
+            userMessage = userMessage,
+            mode = mode,
+            hasSelection = selectedCode.isNotBlank(),
+            hasError = errorOutput.isNotBlank()
+        )
 
-            TutorMode.EXPLAIN -> """[MODE: EXPLAIN]
-Explain the selected code or concept simply:
-- Break down each important line.
-- Highlight standard library behavior."""
-
-            TutorMode.DEBUG -> """[MODE: DEBUG]
-Diagnose the error without silently rewriting the user's file:
-1. Identify the error and what caused it.
-2. Point to the relevant line (around line $cursorLine).
-3. Teach the underlying Python rule and give a hint so the user can fix it."""
-
-            TutorMode.REVIEW -> """[MODE: REVIEW]
-Review the code for correctness, readability, naming, and edge cases. Suggest actionable improvements."""
-
-            TutorMode.HINT -> """[MODE: HINT (Level $hintLevel)]
-${
-    when (hintLevel) {
-        1 -> "Give only a high-level conceptual hint. Do NOT show the solution code."
-        2 -> "Give a more specific hint pointing to the exact Python construct or line, without full code."
-        else -> "Show a small structural skeleton with placeholders so the user can complete it."
-    }
-}"""
-
-            TutorMode.QUIZ -> """[MODE: QUIZ]
-Ask 1 short, practical question based on the user's current file or concept to check understanding."""
-
-            TutorMode.SOLVE -> """[MODE: SOLVE]
-The user explicitly requested a complete solution. Provide the clean, corrected Python code with brief comments."""
-
-            TutorMode.CODE -> """[MODE: CODE]
-Generate clean, beginner-friendly Python code with type hints and comments."""
-
-            TutorMode.ASK -> """[MODE: GENERAL ASSISTANT]
-Answer the user's Python question concisely and clearly."""
+        // Casual greetings get a lightweight conversational prompt with NO IDE context and NO code-generation rules
+        if (intent == ConversationIntent.GREETING) {
+            return """<|im_start|>system
+You are PyMentor, a friendly offline Python mentor in a mobile IDE.
+Reply warmly and naturally in 1 to 2 short sentences.
+Do NOT include any code blocks, do NOT start a lesson, and do NOT create an exercise.<|im_end|>
+<|im_start|>user
+$userMessage<|im_end|>
+<|im_start|>assistant
+"""
         }
+
+        val effectiveMode = resolveEffectiveMode(mode, intent)
+        val modeInstruction = buildModeInstruction(effectiveMode, intent, hintLevel, cursorLine)
 
         val historyBlock = if (chatHistory.isNotEmpty()) {
             buildString {
-                append("\n--- Recent Context ---\n")
+                append("\n--- Recent Conversation ---\n")
                 chatHistory.takeLast(4).forEach { (role, text) ->
-                    append("$role: $text\n")
+                    val cleanText = text.replace(Regex("<think>[\\s\\S]*?</think>"), "").trim()
+                    if (cleanText.isNotEmpty()) {
+                        append("$role: ${cleanText.take(300)}\n")
+                    }
                 }
             }
         } else ""
 
-        val selectiveContext = buildString {
-            append("\n--- IDE Context ---\n")
-            append("File: $fileName | Cursor Line: $cursorLine\n")
-            if (selectedCode.isNotBlank()) {
-                append("Selected Code:\n```python\n$selectedCode\n```\n")
-            } else if (contextCode.isNotBlank()) {
-                val snippet = contextCode.lines().take(30).joinToString("\n")
-                append("Active File Snippet:\n```python\n$snippet\n```\n")
+        val shouldIncludeCodeContext = shouldInjectCodeContext(effectiveMode, intent, selectedCode, errorOutput)
+        val selectiveContext = if (shouldIncludeCodeContext) {
+            buildString {
+                append("\n--- IDE Context ---\n")
+                append("File: $fileName | Cursor Line: $cursorLine\n")
+                if (selectedCode.isNotBlank()) {
+                    append("Selected Code:\n```python\n$selectedCode\n```\n")
+                } else if (contextCode.isNotBlank()) {
+                    val lines = contextCode.lines()
+                    val startIdx = (cursorLine - 15).coerceAtLeast(0)
+                    val endIdx = (cursorLine + 15).coerceAtMost(lines.size)
+                    val snippet = lines.subList(startIdx, endIdx).joinToString("\n")
+                    append("Active File Snippet:\n```python\n$snippet\n```\n")
+                }
+                if (errorOutput.isNotBlank() && (effectiveMode == TutorMode.DEBUG || intent == ConversationIntent.DEBUG)) {
+                    append("Python Error Output:\n${errorOutput.take(500)}\n")
+                }
             }
-            if (errorOutput.isNotBlank()) {
-                append("Python Error Output:\n$errorOutput\n")
-            }
-        }
+        } else ""
 
         return """<|im_start|>system
 $SYSTEM_BASE
+
 $modeInstruction<|im_end|>
 $historyBlock$selectiveContext
 <|im_start|>user
 $userMessage<|im_end|>
 <|im_start|>assistant
 """
+    }
+
+    private fun resolveEffectiveMode(selectedMode: TutorMode, intent: ConversationIntent): TutorMode {
+        return when (intent) {
+            ConversationIntent.HINT_REQUEST -> TutorMode.HINT
+            ConversationIntent.DEBUG -> TutorMode.DEBUG
+            ConversationIntent.CODE_EXPLANATION -> TutorMode.EXPLAIN
+            ConversationIntent.CODE_REVIEW -> TutorMode.REVIEW
+            ConversationIntent.QUIZ_REQUEST -> TutorMode.QUIZ
+            ConversationIntent.CODE_GENERATION -> if (selectedMode == TutorMode.SOLVE) TutorMode.SOLVE else TutorMode.CODE
+            else -> selectedMode
+        }
+    }
+
+    private fun shouldInjectCodeContext(
+        effectiveMode: TutorMode,
+        intent: ConversationIntent,
+        selectedCode: String,
+        errorOutput: String
+    ): Boolean {
+        if (intent == ConversationIntent.GREETING || intent == ConversationIntent.GENERAL_QUESTION) {
+            return false
+        }
+        if (intent in setOf(
+                ConversationIntent.CODE_EXPLANATION,
+                ConversationIntent.DEBUG,
+                ConversationIntent.CODE_REVIEW,
+                ConversationIntent.HINT_REQUEST
+            )
+        ) {
+            return true
+        }
+        if (selectedCode.isNotBlank() || errorOutput.isNotBlank()) {
+            return effectiveMode in setOf(TutorMode.EXPLAIN, TutorMode.DEBUG, TutorMode.REVIEW, TutorMode.HINT, TutorMode.SOLVE)
+        }
+        return effectiveMode in setOf(TutorMode.EXPLAIN, TutorMode.DEBUG, TutorMode.REVIEW)
+    }
+
+    private fun buildModeInstruction(
+        mode: TutorMode,
+        intent: ConversationIntent,
+        hintLevel: Int,
+        cursorLine: Int
+    ): String {
+        if (intent == ConversationIntent.GENERAL_QUESTION) {
+            return """[MODE: CONVERSATIONAL]
+Answer the user's question clearly and concisely in 2-4 sentences.
+Do not generate code unless it directly helps answer the question."""
+        }
+
+        return when (mode) {
+            TutorMode.LEARN -> """[MODE: LEARN]
+Teach the Python concept clearly and concisely for mobile:
+- Explain simply (use an analogy if helpful).
+- Include one small illustrative example inside ```python blocks if useful.
+- Explain important syntax briefly and encourage the user to try.
+- Do not generate full solutions unnecessarily."""
+
+            TutorMode.HINT -> """[MODE: HINT (Level $hintLevel of 3)]
+${
+    when (hintLevel) {
+        1 -> "Give only a high-level conceptual hint. Do NOT reveal the solution code."
+        2 -> "Give a more specific hint pointing to the Python construct or line, without full solution code."
+        else -> "Give a near-complete structural hint with placeholders so the user can finish it themselves."
+    }
+}"""
+
+            TutorMode.EXPLAIN -> """[MODE: EXPLAIN]
+Explain the selected code or current file simply:
+- Describe what the code does, important lines, syntax, and data flow.
+- Do NOT rewrite the code unless explicitly requested."""
+
+            TutorMode.DEBUG -> """[MODE: DEBUG]
+Analyze the error and code context without silently modifying the user's code:
+1. Identify the error and why it occurs.
+2. Point to the relevant line (around line $cursorLine).
+3. Suggest a correction or hint and explain the underlying Python rule."""
+
+            TutorMode.REVIEW -> """[MODE: REVIEW]
+Review the code for correctness, readability, naming, and Python best practices.
+Prioritize only the 2 or 3 most important improvements in a beginner-friendly way."""
+
+            TutorMode.QUIZ -> """[MODE: QUIZ]
+Ask 1 short, practical question based on the user's current code or topic to check understanding."""
+
+            TutorMode.SOLVE -> """[MODE: SOLVE]
+The user explicitly requested a complete solution. Provide working Python code inside ```python blocks and a concise explanation."""
+
+            TutorMode.CODE -> """[MODE: CODE]
+Provide clean, concise Python code inside ```python blocks and briefly explain how it works."""
+
+            TutorMode.ASK -> """[MODE: ASK]
+Answer the user's Python question concisely and clearly."""
+        }
     }
 }

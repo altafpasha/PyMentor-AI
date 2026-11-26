@@ -6,10 +6,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
@@ -18,13 +22,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pymentor.ai.feature.ide.PythonSyntaxHighlighter
 import com.pymentor.ai.feature.tutor.ChatMessage
 import com.pymentor.ai.feature.tutor.TutorChatState
 import com.pymentor.ai.prompts.TutorMode
@@ -37,6 +45,7 @@ fun TutorChatScreen(
     activeModelName: String? = null,
     isModelReady: Boolean = false,
     onSendMessage: (String) -> Unit,
+    onDraftChange: (String) -> Unit = {},
     onModeChange: (TutorMode) -> Unit,
     onStopGeneration: () -> Unit,
     onClearChat: () -> Unit,
@@ -44,8 +53,8 @@ fun TutorChatScreen(
     onInsertCodeToIde: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    var inputText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+    var localDraft by remember(state.draftInput) { mutableStateOf(state.draftInput) }
 
     LaunchedEffect(state.messages.size) {
         if (state.messages.isNotEmpty()) {
@@ -53,37 +62,55 @@ fun TutorChatScreen(
         }
     }
 
+    val displayedModes = remember {
+        listOf(
+            TutorMode.LEARN,
+            TutorMode.HINT,
+            TutorMode.EXPLAIN,
+            TutorMode.DEBUG,
+            TutorMode.REVIEW,
+            TutorMode.QUIZ,
+            TutorMode.SOLVE,
+            TutorMode.ASK
+        )
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(PyBackground)
     ) {
-        // Technical AI Chat Header
+        // Compact Technical AI Chat Header
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(PyBackgroundSecondary)
                 .border(1.dp, PySurfaceBorderSubtle)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "LOCAL AI",
                         style = PyTypography.headlineMedium,
                         color = PyTextPrimary
                     )
                     Text(
-                        text = "MODEL: ${(activeModelName ?: "NONE LOADED").uppercase()}",
+                        text = (activeModelName ?: "NO MODEL LOADED").uppercase(),
                         style = PyTypography.labelSmall,
-                        color = PyTextSecondary
+                        color = PyTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     val statusLabel = when {
                         state.isGenerating -> "GENERATING"
                         isModelReady -> "OFFLINE READY"
@@ -96,14 +123,19 @@ fun TutorChatScreen(
                     }
                     PulsingStatusDot(color = statusColor, isPulsing = state.isGenerating || isModelReady)
                     Text(
-                        text = "STATUS: $statusLabel",
+                        text = statusLabel,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
                         color = statusColor
                     )
                     if (state.messages.isNotEmpty()) {
-                        IconButton(onClick = onClearChat, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Default.DeleteSweep, contentDescription = "Clear Chat", tint = PyTextSecondary)
+                        IconButton(onClick = onClearChat, modifier = Modifier.size(30.dp)) {
+                            Icon(
+                                Icons.Default.DeleteSweep,
+                                contentDescription = "New Conversation",
+                                tint = PyTextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
@@ -115,24 +147,30 @@ fun TutorChatScreen(
             }
         }
 
-        // Mode Selector Bar
-        Row(
+        // Compact Mode Selector Bar
+        LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(PyBackground)
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(vertical = 7.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            TutorMode.values().forEach { mode ->
+            items(displayedModes, key = { it.name }) { mode ->
                 val isSelected = state.currentMode == mode
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(7.dp))
                         .background(if (isSelected) PySignalOrange else PyCardBackground)
-                        .border(1.dp, if (isSelected) PySignalOrange else PySurfaceBorder, RoundedCornerShape(8.dp))
+                        .border(
+                            1.dp,
+                            if (isSelected) PySignalOrange else PySurfaceBorder,
+                            RoundedCornerShape(7.dp)
+                        )
                         .clickable { onModeChange(mode) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .padding(horizontal = 11.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = mode.title.uppercase(),
@@ -140,9 +178,38 @@ fun TutorChatScreen(
                         color = if (isSelected) PyBackground else PyTextPrimary,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         fontSize = 11.sp,
-                        letterSpacing = 0.6.sp
+                        letterSpacing = 0.5.sp
                     )
                 }
+            }
+        }
+
+        // Unloaded Model Notice (compact)
+        if (!isModelReady) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(PyCardBackground)
+                    .border(1.dp, PySurfaceBorder, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    Icons.Default.Info,
+                    contentDescription = null,
+                    tint = PySoftAmber,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "No local model loaded. Download or load a compatible model from Models to chat offline.",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    color = PyTextSecondary
+                )
             }
         }
 
@@ -151,9 +218,9 @@ fun TutorChatScreen(
             state = listState,
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(vertical = 12.dp)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
         ) {
             if (state.messages.isEmpty()) {
                 item {
@@ -164,32 +231,42 @@ fun TutorChatScreen(
             items(state.messages, key = { it.id }) { message ->
                 MessageBubble(
                     message = message,
-                    onInsertCode = onInsertCodeToIde
+                    onInsertCode = onInsertCodeToIde,
+                    onExplainCode = { code ->
+                        onModeChange(TutorMode.EXPLAIN)
+                        onSendMessage("Explain this code:\n```python\n$code\n```")
+                    }
                 )
             }
         }
 
-        // Hint bar if in HINT mode
+        // Compact Hint Progression Bar (only in HINT mode)
         if (state.currentMode == TutorMode.HINT) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(PyCardElevated)
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "HINT LEVEL: ${state.hintLevel} / 3",
-                    style = PyTypography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
                     color = PySoftAmber
                 )
                 if (state.hintLevel < 3) {
-                    PyButton(
-                        text = "Next Hint",
-                        onClick = onNextHint,
-                        modifier = Modifier.height(30.dp),
-                        isPrimary = false
+                    Text(
+                        text = "NEXT HINT ->",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PySignalOrange,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable { onNextHint() }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
                     )
                 }
             }
@@ -202,7 +279,7 @@ fun TutorChatScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(PyStatusError.copy(alpha = 0.16f))
-                    .padding(10.dp)
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
             ) {
                 Text(
                     text = chatError,
@@ -212,60 +289,95 @@ fun TutorChatScreen(
             }
         }
 
-        // Bottom Input Area
+        // Compact Multiline Chat Input Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(PyBackgroundSecondary)
                 .border(1.dp, PySurfaceBorderSubtle)
-                .padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            TextField(
-                value = inputText,
-                onValueChange = { inputText = it },
-                modifier = Modifier.weight(1f),
-                placeholder = {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 38.dp, max = 110.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(PyCardBackground)
+                    .border(1.dp, PySurfaceBorder, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (localDraft.isEmpty()) {
                     Text(
-                        text = "Ask local AI about Python...",
+                        text = "Ask PyMentor about Python...",
                         style = PyTypography.bodyMedium,
                         color = PyTextMuted
                     )
-                },
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = PyCardBackground,
-                    unfocusedContainerColor = PyCardBackground,
-                    focusedTextColor = PyTextPrimary,
-                    unfocusedTextColor = PyTextPrimary,
-                    focusedIndicatorColor = PySignalOrange,
-                    unfocusedIndicatorColor = Color.Transparent,
-                    cursorColor = PySignalOrange
-                ),
-                shape = RoundedCornerShape(10.dp),
-                maxLines = 4
-            )
-
-            Spacer(modifier = Modifier.width(8.dp))
+                }
+                BasicTextField(
+                    value = localDraft,
+                    onValueChange = {
+                        localDraft = it
+                        onDraftChange(it)
+                    },
+                    textStyle = PyTypography.bodyMedium.copy(color = PyTextPrimary),
+                    cursorBrush = SolidColor(PySignalOrange),
+                    maxLines = 4,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(
+                        onSend = {
+                            if (!state.isGenerating && localDraft.isNotBlank()) {
+                                val toSend = localDraft
+                                localDraft = ""
+                                onDraftChange("")
+                                onSendMessage(toSend)
+                            }
+                        }
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
             if (state.isGenerating) {
-                PyButton(
-                    text = "Stop",
-                    onClick = onStopGeneration,
-                    isDestructive = true,
-                    icon = Icons.Default.Stop
-                )
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PyStatusError)
+                        .clickable { onStopGeneration() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.Stop,
+                        contentDescription = "Stop",
+                        tint = PyTextPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             } else {
-                PyButton(
-                    text = "Send",
-                    onClick = {
-                        if (inputText.isNotBlank()) {
-                            onSendMessage(inputText)
-                            inputText = ""
-                        }
-                    },
-                    icon = Icons.AutoMirrored.Filled.Send,
-                    enabled = inputText.isNotBlank()
-                )
+                val canSend = localDraft.isNotBlank()
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (canSend) PySignalOrange else PyCardElevated)
+                        .clickable(enabled = canSend) {
+                            val toSend = localDraft
+                            localDraft = ""
+                            onDraftChange("")
+                            onSendMessage(toSend)
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "Send",
+                        tint = if (canSend) PyBackground else PyTextMuted,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
             }
         }
     }
@@ -274,11 +386,11 @@ fun TutorChatScreen(
 @Composable
 fun MessageBubble(
     message: ChatMessage,
-    onInsertCode: ((String) -> Unit)? = null
+    onInsertCode: ((String) -> Unit)? = null,
+    onExplainCode: ((String) -> Unit)? = null
 ) {
     val isUser = message.sender == "user"
     val clipboard = LocalClipboardManager.current
-    var showReasoning by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -287,118 +399,63 @@ fun MessageBubble(
         if (isUser) {
             Box(
                 modifier = Modifier
-                    .widthIn(max = 320.dp)
+                    .widthIn(max = 310.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(PyCardElevated)
                     .border(1.dp, PySurfaceBorder, RoundedCornerShape(14.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .padding(horizontal = 13.dp, vertical = 9.dp)
             ) {
                 Text(
                     text = message.content,
-                    style = PyTypography.bodyLarge,
+                    style = PyTypography.bodyMedium,
                     color = PyTextPrimary
                 )
             }
         } else {
-            val (reasoningText, answerText) = remember(message.content) {
-                extractReasoningAndAnswer(message.content)
+            val cleanAnswer = remember(message.content) {
+                stripHiddenReasoning(message.content)
             }
 
-            InstrumentCard(
-                modifier = Modifier.fillMaxWidth(),
-                sectionTitle = if (message.isStreaming) "AI RESPONSE · GENERATING" else "AI RESPONSE · COMPLETED",
-                statusDotColor = if (message.isStreaming) PySignalOrange else PyStatusSuccess,
-                isStatusPulsing = message.isStreaming
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth(0.95f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(PyCardBackground)
+                    .border(1.dp, PySurfaceBorderSubtle, RoundedCornerShape(12.dp))
+                    .padding(11.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Collapsible Reasoning Trace Panel
-                if (reasoningText.isNotBlank()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(PyBackgroundSecondary)
-                            .border(1.dp, PySurfaceBorderSubtle, RoundedCornerShape(10.dp))
-                            .clickable { showReasoning = !showReasoning }
-                            .padding(10.dp)
+                if (cleanAnswer.isBlank() && message.isStreaming) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                PulsingStatusDot(
-                                    color = PySoftAmber,
-                                    isPulsing = message.isStreaming && answerText.isBlank(),
-                                    size = 6.dp
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (message.isStreaming && answerText.isBlank()) "REASONING..." else "REASONING TRACE",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = PySoftAmber,
-                                    letterSpacing = 0.8.sp
-                                )
-                            }
-                            Icon(
-                                imageVector = if (showReasoning) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = "Toggle Reasoning",
-                                tint = PyTextMuted,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        if (showReasoning) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = reasoningText.trim(),
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                lineHeight = 16.sp,
-                                color = PyTextSecondary
-                            )
-                        }
+                        PulsingStatusDot(color = PySignalOrange, isPulsing = true, size = 6.dp)
+                        Text(
+                            text = "Thinking...",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = PySignalOrange
+                        )
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
-                }
-
-                val segments = parseMarkdownCodeBlocks(answerText)
-                if (segments.isEmpty() && message.isStreaming && reasoningText.isBlank()) {
-                    Text(text = "THINKING...", style = PyTypography.labelSmall, color = PySignalOrange)
                 } else {
+                    val segments = remember(cleanAnswer) { parseMarkdownCodeBlocks(cleanAnswer) }
                     segments.forEach { segment ->
                         if (segment.isCode) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            PyCodeBlock(code = segment.text)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 4.dp),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                TextButton(onClick = { clipboard.setText(AnnotatedString(segment.text)) }) {
-                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp), tint = PyTextSecondary)
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("COPY", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = PyTextSecondary)
-                                }
-                                if (onInsertCode != null) {
-                                    TextButton(onClick = { onInsertCode(segment.text) }) {
-                                        Icon(Icons.Default.Code, contentDescription = null, modifier = Modifier.size(14.dp), tint = PySignalOrange)
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("INSERT TO IDE", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = PySignalOrange)
-                                    }
-                                }
+                            if (segment.text.isNotBlank()) {
+                                ExpandableChatCodeBlock(
+                                    code = segment.text,
+                                    onCopy = { clipboard.setText(AnnotatedString(segment.text)) },
+                                    onInsert = onInsertCode?.let { cb -> { cb(segment.text) } },
+                                    onExplain = onExplainCode?.let { cb -> { cb(segment.text) } }
+                                )
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
                         } else if (segment.text.isNotBlank()) {
                             Text(
                                 text = formatInlineMarkdown(segment.text.trim()),
-                                style = PyTypography.bodyLarge,
+                                style = PyTypography.bodyMedium.copy(lineHeight = 20.sp),
                                 color = PyTextPrimary
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
                         }
                     }
                 }
@@ -407,21 +464,141 @@ fun MessageBubble(
     }
 }
 
-private fun extractReasoningAndAnswer(content: String): Pair<String, String> {
-    val startTag = "<think>"
-    val endTag = "</think>"
-    val startIdx = content.indexOf(startTag)
-    if (startIdx == -1) return "" to content
+@Composable
+private fun ExpandableChatCodeBlock(
+    code: String,
+    onCopy: () -> Unit,
+    onInsert: (() -> Unit)? = null,
+    onExplain: (() -> Unit)? = null
+) {
+    val lines = remember(code) { code.lines() }
+    val isLong = lines.size > 8
+    var expanded by remember { mutableStateOf(!isLong) }
+    val visibleLines = if (expanded) lines else lines.take(6)
 
-    val afterStart = startIdx + startTag.length
-    val endIdx = content.indexOf(endTag, afterStart)
-    return if (endIdx != -1) {
-        val reasoning = content.substring(afterStart, endIdx)
-        val answer = (content.substring(0, startIdx) + content.substring(endIdx + endTag.length)).trim()
-        reasoning to answer
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(9.dp))
+            .background(PyBackgroundSecondary)
+            .border(1.dp, PySurfaceBorder, RoundedCornerShape(9.dp))
+    ) {
+        // Compact Code Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(PyCardElevated)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "PYTHON",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                color = PyTextMuted,
+                letterSpacing = 0.8.sp
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "COPY",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    color = PyTextSecondary,
+                    modifier = Modifier.clickable { onCopy() }
+                )
+                if (onInsert != null) {
+                    Text(
+                        text = "INSERT",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PySignalOrange,
+                        modifier = Modifier.clickable { onInsert() }
+                    )
+                }
+                if (onExplain != null) {
+                    Text(
+                        text = "EXPLAIN",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = PySoftAmber,
+                        modifier = Modifier.clickable { onExplain() }
+                    )
+                }
+            }
+        }
+
+        // Syntax-highlighted horizontally scrollable code with line numbers
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(end = 8.dp),
+                horizontalAlignment = Alignment.End
+            ) {
+                visibleLines.indices.forEach { idx ->
+                    Text(
+                        text = "${idx + 1}",
+                        color = PyTextMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height((visibleLines.size * 17).dp)
+                    .background(PySurfaceBorderSubtle)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                val visibleCode = visibleLines.joinToString("\n")
+                Text(
+                    text = PythonSyntaxHighlighter.highlight(visibleCode),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                )
+            }
+        }
+
+        if (isLong) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .background(PyCardElevated.copy(alpha = 0.6f))
+                    .padding(vertical = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (expanded) "COLLAPSE" else "SHOW ALL ${lines.size} LINES",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.sp,
+                    color = PySoftAmber
+                )
+            }
+        }
+    }
+}
+
+private fun stripHiddenReasoning(content: String): String {
+    val closedRemoved = content.replace(Regex("<think>[\\s\\S]*?</think>"), "")
+    val openIdx = closedRemoved.indexOf("<think>")
+    return if (openIdx != -1) {
+        closedRemoved.substring(0, openIdx).trim()
     } else {
-        // Still streaming inside <think>
-        content.substring(afterStart) to ""
+        closedRemoved.trim()
     }
 }
 
@@ -436,7 +613,7 @@ private fun formatInlineMarkdown(text: String): AnnotatedString {
                 val startOffset = builder.length
                 builder.append(codeSpan)
                 builder.addStyle(
-                    androidx.compose.ui.text.SpanStyle(
+                    SpanStyle(
                         fontFamily = FontFamily.Monospace,
                         color = PySoftAmber,
                         background = PyCardElevated
@@ -455,7 +632,7 @@ private fun formatInlineMarkdown(text: String): AnnotatedString {
                 val startOffset = builder.length
                 builder.append(boldSpan)
                 builder.addStyle(
-                    androidx.compose.ui.text.SpanStyle(
+                    SpanStyle(
                         fontWeight = FontWeight.Bold,
                         color = PyTextPrimary
                     ),
@@ -477,7 +654,7 @@ private data class MessageSegment(val text: String, val isCode: Boolean)
 private fun parseMarkdownCodeBlocks(content: String): List<MessageSegment> {
     if (content.isEmpty()) return emptyList()
     val result = mutableListOf<MessageSegment>()
-    val regex = Regex("```(?:python)?\\n([\\s\\S]*?)```")
+    val regex = Regex("```(?:python)?\\s*\\n([\\s\\S]*?)```")
     var lastIndex = 0
     regex.findAll(content).forEach { match ->
         if (match.range.first > lastIndex) {
@@ -494,20 +671,31 @@ private fun parseMarkdownCodeBlocks(content: String): List<MessageSegment> {
 
 @Composable
 fun EmptyChatBanner(mode: TutorMode) {
-    InstrumentCard(
-        sectionNumber = "AI",
-        sectionTitle = "${mode.title.uppercase()} MODE",
-        statusDotColor = PySignalOrange
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(PyCardBackground)
+            .border(1.dp, PySurfaceBorderSubtle, RoundedCornerShape(10.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        Text(
+            text = "${mode.title.uppercase()} MODE",
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = PySignalOrange
+        )
         Text(
             text = mode.promptDescription,
             style = PyTypography.bodyMedium,
             color = PyTextPrimary
         )
-        Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = "● ALL INFERENCE EXECUTES 100% LOCALLY ON DEVICE",
-            style = PyTypography.labelSmall,
+            text = "● 100% OFFLINE LOCAL INFERENCE",
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
             color = PyStatusSuccess
         )
     }
