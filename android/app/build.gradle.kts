@@ -3,6 +3,7 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.chaquopy)
 }
 
 android {
@@ -23,6 +24,13 @@ android {
 
         ndk {
             abiFilters.addAll(listOf("arm64-v8a", "x86_64"))
+        }
+    }
+
+    chaquopy {
+        defaultConfig {
+            version = "3.12"
+            buildPython("/opt/homebrew/bin/python3.12")
         }
     }
 

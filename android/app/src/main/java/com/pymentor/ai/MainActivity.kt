@@ -32,7 +32,7 @@ import com.pymentor.ai.modelmanager.DefaultModelDownloadManager
 import com.pymentor.ai.modelmanager.DownloadProgress
 import com.pymentor.ai.modelmanager.DownloadStatus
 import com.pymentor.ai.modelmanager.RecommendationEngine
-import com.pymentor.ai.python.executor.DefaultPythonExecutor
+import com.pymentor.ai.python.AndroidPythonExecutor
 import com.pymentor.ai.runtime.DefaultAiInferenceEngine
 import com.pymentor.ai.runtime.EngineState
 import com.pymentor.ai.ui.navigation.BottomNavItems
@@ -74,7 +74,7 @@ fun MainAppScaffold() {
     val storageManager = remember { StorageManager(context) }
     val deviceService = remember { DefaultDeviceProfileService(context) }
     val inferenceEngine = remember { DefaultAiInferenceEngine() }
-    val pythonExecutor = remember { DefaultPythonExecutor() }
+    val pythonExecutor = remember { AndroidPythonExecutor(context) }
     val ideViewModel = remember { IdeViewModel(pythonExecutor, scope) }
     val tutorOrchestrator = remember { TutorOrchestrator(inferenceEngine, scope) }
     val taskRunner = remember { TaskTestRunner(pythonExecutor) }
