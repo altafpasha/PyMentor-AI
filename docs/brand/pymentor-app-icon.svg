@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="62%" r="60%">
+      <stop offset="0%" stop-color="#064E40"/>
+      <stop offset="55%" stop-color="#071A13"/>
+      <stop offset="100%" stop-color="#020B08"/>
+    </radialGradient>
+    <linearGradient id="rimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#36F5B3" stop-opacity="0.7"/>
+      <stop offset="50%" stop-color="#12D995" stop-opacity="0.25"/>
+      <stop offset="100%" stop-color="#36F5B3" stop-opacity="0.6"/>
+    </linearGradient>
+    <linearGradient id="markGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#36F5B3"/>
+      <stop offset="100%" stop-color="#12D995"/>
+    </linearGradient>
+    <filter id="mintGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="12" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bgGlow)" stroke="url(#rimGrad)" stroke-width="3"/>
+  <g filter="url(#mintGlow)" transform="translate(128, 128)">
+    <path d="M 68 48 L 100 48 L 100 208 L 68 208 Z" fill="url(#markGrad)"/>
+    <path d="M 100 48 L 164 48 C 186 48 198 62 198 84 L 198 110 C 198 132 186 146 164 146 L 116 146 L 138 116 L 160 116 C 165 116 168 113 168 107 L 168 87 C 168 81 165 78 160 78 L 100 78 Z" fill="url(#markGrad)"/>
+    <circle cx="164" cy="186" r="18" fill="#36F5B3"/>
+  </g>
+</svg>

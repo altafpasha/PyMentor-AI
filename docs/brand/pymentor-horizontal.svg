@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 180" width="640" height="180">
+  <rect width="640" height="180" rx="20" fill="#020B08"/>
+  <g transform="translate(36, 26) scale(0.5)">
+    <path d="M 68 48 L 100 48 L 100 208 L 68 208 Z" fill="#36F5B3"/>
+    <path d="M 100 48 L 164 48 C 186 48 198 62 198 84 L 198 110 C 198 132 186 146 164 146 L 116 146 L 138 116 L 160 116 C 165 116 168 113 168 107 L 168 87 C 168 81 165 78 160 78 L 100 78 Z" fill="#12D995"/>
+    <circle cx="164" cy="186" r="18" fill="#36F5B3"/>
+  </g>
+  <text x="180" y="106" font-family="'JetBrains Mono', 'Inter', ui-monospace, sans-serif" font-size="48" font-weight="700" letter-spacing="-1" fill="#E8FAF3">PyMentor <tspan fill="#36F5B3">AI</tspan></text>
+</svg>
