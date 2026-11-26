@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.sp
 import com.pymentor.ai.ui.theme.*
 
 /**
- * Original PyMentor AI Brand Logo Mark (Signal Orange industrial theme matching app UI).
+ * PyMentor Brand Logo Mark: solid #FF4D1A rounded-square with pixel-geometric black "P".
  */
 @Composable
 fun PyMentorLogoMark(
@@ -40,46 +40,43 @@ fun PyMentorLogoMark(
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(10.dp))
-            .background(PyCardBackground)
-            .border(1.dp, PyMutedOrange, RoundedCornerShape(10.dp)),
+            .clip(RoundedCornerShape(9.dp))
+            .background(Color(0xFFFF4D1A)),
         contentAlignment = Alignment.Center
     ) {
         androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize().padding(6.dp)) {
-            val w = this.size.width
-            val h = this.size.height
-
-            // Vertical P-stem
-            drawRect(
-                color = PySignalOrange,
-                topLeft = androidx.compose.ui.geometry.Offset(w * 0.14f, h * 0.08f),
-                size = androidx.compose.ui.geometry.Size(w * 0.18f, h * 0.84f)
+            val grid = listOf(
+                "11111100",
+                "11111110",
+                "11000111",
+                "11000011",
+                "11000111",
+                "11111110",
+                "11111100",
+                "11000000",
+                "11000000",
+                "11000000"
             )
+            val cols = 8
+            val rows = grid.size
+            val unit = minOf(this.size.width / cols, this.size.height / rows)
+            val startX = (this.size.width - cols * unit) / 2f
+            val startY = (this.size.height - rows * unit) / 2f
 
-            // Geometric code-chevron bowl
-            val bowl = Path().apply {
-                moveTo(w * 0.32f, h * 0.08f)
-                lineTo(w * 0.68f, h * 0.08f)
-                lineTo(w * 0.88f, h * 0.30f)
-                lineTo(w * 0.88f, h * 0.44f)
-                lineTo(w * 0.68f, h * 0.62f)
-                lineTo(w * 0.40f, h * 0.62f)
-                lineTo(w * 0.50f, h * 0.45f)
-                lineTo(w * 0.65f, h * 0.45f)
-                lineTo(w * 0.70f, h * 0.38f)
-                lineTo(w * 0.70f, h * 0.31f)
-                lineTo(w * 0.65f, h * 0.25f)
-                lineTo(w * 0.32f, h * 0.25f)
-                close()
+            grid.forEachIndexed { r, row ->
+                row.forEachIndexed { c, ch ->
+                    if (ch == '1') {
+                        drawRect(
+                            color = Color.Black,
+                            topLeft = androidx.compose.ui.geometry.Offset(
+                                startX + c * unit,
+                                startY + r * unit
+                            ),
+                            size = androidx.compose.ui.geometry.Size(unit + 0.5f, unit + 0.5f)
+                        )
+                    }
+                }
             }
-            drawPath(path = bowl, color = PySoftAmber)
-
-            // Computational AI node dot
-            drawCircle(
-                color = PySignalOrange,
-                radius = w * 0.11f,
-                center = androidx.compose.ui.geometry.Offset(w * 0.68f, h * 0.80f)
-            )
         }
     }
 }

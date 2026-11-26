@@ -4,21 +4,12 @@
     android:height="108dp"
     android:viewportWidth="256"
     android:viewportHeight="256">
-    <!-- Subtle ambient orange glow halo -->
+    <!-- Pixel-geometric black "P" centered inside the #FF4D1A adaptive icon -->
     <path
-        android:fillAlpha="0.16"
-        android:fillColor="#FF5A36"
-        android:pathData="M128,128m-84,0a84,84 0,1 1,168 0a84,84 0,1 1,-168 0" />
-    <!-- Vertical P-stem -->
+        android:fillColor="#000000"
+        android:pathData="M76,63 H154 V76 H167 V89 H180 V128 H167 V141 H154 V154 H102 V193 H76 Z" />
+    <!-- Inner pixel-cut counter -->
     <path
-        android:fillColor="#FF5A36"
-        android:pathData="M78,56 L104,56 L104,196 L78,196 Z" />
-    <!-- Geometric code-chevron bowl -->
-    <path
-        android:fillColor="#F4A261"
-        android:pathData="M104,56 L158,56 C178,56 190,69 190,89 L190,113 C190,133 178,146 158,146 L118,146 L136,120 L155,120 C160,120 163,117 163,111 L163,91 C163,85 160,82 155,82 L104,82 Z" />
-    <!-- AI Computational Node -->
-    <path
-        android:fillColor="#FF5A36"
-        android:pathData="M160,178m-15,0a15,15 0,1 1,30 0a15,15 0,1 1,-30 0" />
+        android:fillColor="#FF4D1A"
+        android:pathData="M102,89 H141 V102 H154 V115 H141 V128 H102 Z" />
 </vector>
