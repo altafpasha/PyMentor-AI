@@ -28,6 +28,9 @@ import com.pymentor.ai.feature.projects.ProjectItem
 import com.pymentor.ai.feature.projects.ProjectManager
 import com.pymentor.ai.feature.tasks.TaskTestRunner
 import com.pymentor.ai.feature.tutor.TutorOrchestrator
+import com.pymentor.ai.modelmanager.DefaultModelDownloadManager
+import com.pymentor.ai.modelmanager.DownloadProgress
+import com.pymentor.ai.modelmanager.DownloadStatus
 import com.pymentor.ai.modelmanager.RecommendationEngine
 import com.pymentor.ai.python.executor.DefaultPythonExecutor
 import com.pymentor.ai.runtime.DefaultAiInferenceEngine
@@ -77,6 +80,8 @@ fun MainAppScaffold() {
     val taskRunner = remember { TaskTestRunner(pythonExecutor) }
     val projectManager = remember { ProjectManager(storageManager.projectsDir) }
     val benchmarkEngine = remember { BenchmarkEngine(inferenceEngine) }
+    val downloadManager = remember { DefaultModelDownloadManager(storageManager) }
+    val catalogModels = remember { sampleCatalogModels() }
 
     // Observed states
     val deviceProfile by deviceService.cachedProfile.collectAsState()
@@ -86,9 +91,34 @@ fun MainAppScaffold() {
     val tutorState by tutorOrchestrator.uiState.collectAsState()
 
     var projects by remember { mutableStateOf<List<ProjectItem>>(emptyList()) }
+    var activeModelId by remember { mutableStateOf<String?>(null) }
     var activeModelName by remember { mutableStateOf<String?>(null) }
+    var installedModelIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var lastBenchmark by remember { mutableStateOf<BenchmarkResult?>(null) }
     var isBenchmarkRunning by remember { mutableStateOf(false) }
+
+    val downloadProgressMap = remember { mutableStateMapOf<String, DownloadProgress>() }
+    LaunchedEffect(catalogModels) {
+        installedModelIds = (storageManager.modelsDir.listFiles() ?: emptyArray())
+            .filter { it.isFile && it.name.endsWith(".gguf") }
+            .map { it.name.removeSuffix(".gguf") }
+            .toSet()
+
+        catalogModels.forEach { model ->
+            launch {
+                downloadManager.getProgress(model.id).collect { prog ->
+                    downloadProgressMap[model.id] = prog
+                    if (prog.status == DownloadStatus.COMPLETE && !installedModelIds.contains(model.id)) {
+                        installedModelIds = installedModelIds + model.id
+                        activeModelId = model.id
+                        activeModelName = model.name
+                        inferenceEngine.initialize()
+                        inferenceEngine.loadModel(storageManager.getModelFile("${model.id}.gguf").absolutePath)
+                    }
+                }
+            }
+        }
+    }
 
     // Sample initial curriculum & task state backed by real execution
     val curriculumLevels = remember { defaultOfflineCurriculum() }
@@ -310,15 +340,31 @@ fun MainAppScaffold() {
                     composable(Screen.Models.route) {
                         val profile = deviceProfile
                         val recs = remember(profile) {
-                            if (profile != null) RecommendationEngine.rankRecommendations(profile, sampleCatalogModels())
+                            if (profile != null) RecommendationEngine.rankRecommendations(profile, catalogModels)
                             else emptyList()
                         }
                         ModelCatalogScreen(
                             recommendations = recs,
-                            onDownloadClick = { modelId ->
-                                activeModelName = modelId
+                            downloadProgressMap = downloadProgressMap,
+                            installedModelIds = installedModelIds,
+                            activeModelId = activeModelId,
+                            onDownloadClick = { model ->
+                                downloadManager.startDownload(model, scope)
+                            },
+                            onPauseClick = { modelId ->
+                                downloadManager.pauseDownload(modelId)
+                            },
+                            onLoadClick = { model ->
                                 scope.launch {
-                                    inferenceEngine.loadModel(storageManager.getModelFile("$modelId.gguf").absolutePath)
+                                    inferenceEngine.initialize()
+                                    val res = inferenceEngine.loadModel(
+                                        storageManager.getModelFile("${model.id}.gguf").absolutePath,
+                                        model.default_context_length
+                                    )
+                                    if (res.isSuccess) {
+                                        activeModelId = model.id
+                                        activeModelName = model.name
+                                    }
                                 }
                             }
                         )
@@ -422,6 +468,29 @@ private fun defaultOfflineCurriculum(): List<CurriculumLevel> = listOf(
 )
 
 private fun sampleCatalogModels(): List<ModelInfo> = listOf(
+    ModelInfo(
+        id = "smollm2-135m-instruct-q4",
+        name = "SmolLM2 135M Instruct",
+        family = "smollm2",
+        publisher = "HuggingFaceTB",
+        description = "Compact 105 MB local model ideal for quick offline testing and low-RAM devices.",
+        parameters = "135M",
+        quantization = "Q4_K_M",
+        format = "GGUF",
+        size_bytes = 105_000_000L,
+        estimated_ram_bytes = 280_000_000L,
+        minimum_ram_bytes = 1_500_000_000L,
+        recommended_ram_bytes = 2_000_000_000L,
+        default_context_length = 2048,
+        max_context_length = 8192,
+        coding_capability_score = 7,
+        speed_expectation = "40-65 tps",
+        supported_backends = listOf("cpu_neon"),
+        capabilities = listOf("python", "quick_chat"),
+        license = "Apache-2.0",
+        download_url = "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf",
+        sha256 = ""
+    ),
     ModelInfo(
         id = "qwen2.5-coder-0.5b-q4",
         name = "Qwen 2.5 Coder 0.5B",

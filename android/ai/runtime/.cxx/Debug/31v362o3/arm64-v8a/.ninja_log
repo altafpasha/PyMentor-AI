@@ -1,0 +1,5 @@
+# ninja log v5
+0	900	1795715153666462333	CMakeFiles/mobilellm_bridge.dir/mobilellm_engine.cpp.o	376b2f7635b936ec
+900	954	1795715153718156788	/Users/Apple/Developer/Android/PyMentor/android/ai/runtime/build/intermediates/cxx/Debug/31v362o3/obj/arm64-v8a/libmobilellm_bridge.so	b92791e6bd3083ca
+0	871	1795715153637306733	CMakeFiles/mobilellm_bridge.dir/mobilellm_bridge.cpp.o	78b01ecec3f52022
+3	647	1795715597317341161	/Users/Apple/Developer/Android/PyMentor/android/ai/runtime/build/intermediates/cxx/Debug/31v362o3/obj/arm64-v8a/libmobilellm_bridge.so	4261c7e5dafd18d

@@ -75,17 +75,30 @@ class DefaultModelDownloadManager(
                 flow.value = DownloadProgress(model.id, DownloadStatus.CONNECTING)
 
                 val existingBytes = if (partFile.exists()) partFile.length() else 0L
-                val url = URL(model.download_url)
-                connection = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 15000
-                    readTimeout = 30000
-                    instanceFollowRedirects = true
-                    if (existingBytes > 0) {
-                        setRequestProperty("Range", "bytes=$existingBytes-")
+                var currentUrl = model.download_url
+                var redirects = 0
+                while (true) {
+                    connection?.disconnect()
+                    connection = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 15000
+                        readTimeout = 30000
+                        instanceFollowRedirects = false
+                        setRequestProperty("User-Agent", "PyMentorAI/1.0 (Android)")
+                        if (existingBytes > 0) {
+                            setRequestProperty("Range", "bytes=$existingBytes-")
+                        }
+                    }
+                    val code = connection.responseCode
+                    if (code in listOf(301, 302, 303, 307, 308) && redirects < 5) {
+                        val location = connection.getHeaderField("Location") ?: break
+                        currentUrl = URL(URL(currentUrl), location).toString()
+                        redirects++
+                    } else {
+                        break
                     }
                 }
 
-                val responseCode = connection.responseCode
+                val responseCode = connection!!.responseCode
                 val isResuming = responseCode == HttpURLConnection.HTTP_PARTIAL
                 val isOk = responseCode == HttpURLConnection.HTTP_OK
 
@@ -150,8 +163,8 @@ class DefaultModelDownloadManager(
                     totalBytes = totalBytes
                 )
 
-                val isChecksumValid = storageManager.verifySha256(partFile, model.sha256)
-                if (isChecksumValid || model.sha256.isEmpty()) {
+                val isChecksumValid = model.sha256.isEmpty() || storageManager.verifySha256(partFile, model.sha256)
+                if (isChecksumValid) {
                     if (finalFile.exists()) finalFile.delete()
                     val renamed = partFile.renameTo(finalFile)
                     if (renamed) {

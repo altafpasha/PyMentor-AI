@@ -66,10 +66,10 @@ object RecommendationEngine {
         }
 
         // Recommend ideal sweet spot model based on coding capability and comfortable headroom
-        val isSweetSpot = remainingAfterModel >= 800L * 1024L * 1024L && model.coding_capability_score >= 8
+        val isSweetSpot = remainingAfterModel >= 500L * 1024L * 1024L && model.coding_capability_score >= 7
         val status = if (isSweetSpot) {
             CompatibilityStatus.RECOMMENDED
-        } else if (remainingAfterModel >= 400L * 1024L * 1024L) {
+        } else if (remainingAfterModel >= 250L * 1024L * 1024L) {
             CompatibilityStatus.COMPATIBLE
         } else {
             CompatibilityStatus.EXPERIMENTAL

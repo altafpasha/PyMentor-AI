@@ -59,8 +59,10 @@ data class DeviceProfile(
 ) {
     val safeModelMemoryHeadroomBytes: Long
         get() {
-            // Reserve at least 2.5GB for Android OS, UI, and Python runtime
-            val osAppReserve = 2500L * 1024L * 1024L
-            return (availableRamBytes - osAppReserve).coerceAtLeast(0L)
+            // availableRamBytes already excludes kernel/OS base; reserve 30% (512MB..1.2GB) for UI + Python runtime
+            val minReserve = 512L * 1024L * 1024L
+            val maxReserve = 1200L * 1024L * 1024L
+            val dynamicReserve = (availableRamBytes * 0.30).toLong().coerceIn(minReserve, maxReserve)
+            return (availableRamBytes - dynamicReserve).coerceAtLeast(0L)
         }
 }
