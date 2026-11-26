@@ -278,6 +278,7 @@ fun MessageBubble(
 ) {
     val isUser = message.sender == "user"
     val clipboard = LocalClipboardManager.current
+    var showReasoning by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -290,7 +291,7 @@ fun MessageBubble(
                     .clip(RoundedCornerShape(14.dp))
                     .background(PyCardElevated)
                     .border(1.dp, PySurfaceBorder, RoundedCornerShape(14.dp))
-                    .padding(12.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 Text(
                     text = message.content,
@@ -299,14 +300,71 @@ fun MessageBubble(
                 )
             }
         } else {
+            val (reasoningText, answerText) = remember(message.content) {
+                extractReasoningAndAnswer(message.content)
+            }
+
             InstrumentCard(
                 modifier = Modifier.fillMaxWidth(),
                 sectionTitle = if (message.isStreaming) "AI RESPONSE · GENERATING" else "AI RESPONSE · COMPLETED",
                 statusDotColor = if (message.isStreaming) PySignalOrange else PyStatusSuccess,
                 isStatusPulsing = message.isStreaming
             ) {
-                val segments = parseMarkdownCodeBlocks(message.content)
-                if (segments.isEmpty() && message.isStreaming) {
+                // Collapsible Reasoning Trace Panel
+                if (reasoningText.isNotBlank()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(PyBackgroundSecondary)
+                            .border(1.dp, PySurfaceBorderSubtle, RoundedCornerShape(10.dp))
+                            .clickable { showReasoning = !showReasoning }
+                            .padding(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                PulsingStatusDot(
+                                    color = PySoftAmber,
+                                    isPulsing = message.isStreaming && answerText.isBlank(),
+                                    size = 6.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (message.isStreaming && answerText.isBlank()) "REASONING..." else "REASONING TRACE",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = PySoftAmber,
+                                    letterSpacing = 0.8.sp
+                                )
+                            }
+                            Icon(
+                                imageVector = if (showReasoning) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = "Toggle Reasoning",
+                                tint = PyTextMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        if (showReasoning) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = reasoningText.trim(),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp,
+                                color = PyTextSecondary
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
+                val segments = parseMarkdownCodeBlocks(answerText)
+                if (segments.isEmpty() && message.isStreaming && reasoningText.isBlank()) {
                     Text(text = "THINKING...", style = PyTypography.labelSmall, color = PySignalOrange)
                 } else {
                     segments.forEach { segment ->
@@ -336,16 +394,82 @@ fun MessageBubble(
                             Spacer(modifier = Modifier.height(4.dp))
                         } else if (segment.text.isNotBlank()) {
                             Text(
-                                text = segment.text.trim(),
+                                text = formatInlineMarkdown(segment.text.trim()),
                                 style = PyTypography.bodyLarge,
                                 color = PyTextPrimary
                             )
+                            Spacer(modifier = Modifier.height(6.dp))
                         }
                     }
                 }
             }
         }
     }
+}
+
+private fun extractReasoningAndAnswer(content: String): Pair<String, String> {
+    val startTag = "<think>"
+    val endTag = "</think>"
+    val startIdx = content.indexOf(startTag)
+    if (startIdx == -1) return "" to content
+
+    val afterStart = startIdx + startTag.length
+    val endIdx = content.indexOf(endTag, afterStart)
+    return if (endIdx != -1) {
+        val reasoning = content.substring(afterStart, endIdx)
+        val answer = (content.substring(0, startIdx) + content.substring(endIdx + endTag.length)).trim()
+        reasoning to answer
+    } else {
+        // Still streaming inside <think>
+        content.substring(afterStart) to ""
+    }
+}
+
+private fun formatInlineMarkdown(text: String): AnnotatedString {
+    val builder = AnnotatedString.Builder()
+    var i = 0
+    while (i < text.length) {
+        if (text[i] == '`') {
+            val end = text.indexOf('`', i + 1)
+            if (end != -1) {
+                val codeSpan = text.substring(i + 1, end)
+                val startOffset = builder.length
+                builder.append(codeSpan)
+                builder.addStyle(
+                    androidx.compose.ui.text.SpanStyle(
+                        fontFamily = FontFamily.Monospace,
+                        color = PySoftAmber,
+                        background = PyCardElevated
+                    ),
+                    startOffset,
+                    builder.length
+                )
+                i = end + 1
+                continue
+            }
+        }
+        if (i + 1 < text.length && text[i] == '*' && text[i + 1] == '*') {
+            val end = text.indexOf("**", i + 2)
+            if (end != -1) {
+                val boldSpan = text.substring(i + 2, end)
+                val startOffset = builder.length
+                builder.append(boldSpan)
+                builder.addStyle(
+                    androidx.compose.ui.text.SpanStyle(
+                        fontWeight = FontWeight.Bold,
+                        color = PyTextPrimary
+                    ),
+                    startOffset,
+                    builder.length
+                )
+                i = end + 2
+                continue
+            }
+        }
+        builder.append(text[i])
+        i++
+    }
+    return builder.toAnnotatedString()
 }
 
 private data class MessageSegment(val text: String, val isCode: Boolean)

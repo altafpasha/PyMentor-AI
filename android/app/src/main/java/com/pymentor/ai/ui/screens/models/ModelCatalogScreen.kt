@@ -122,14 +122,19 @@ fun ModelRecommendationCard(
                 color = PyTextPrimary,
                 modifier = Modifier.weight(1f)
             )
-            PyBadge(
-                text = when {
-                    isActive -> "ACTIVE"
-                    isInstalled -> "DOWNLOADED"
-                    else -> recommendation.status.label
-                },
-                color = statusColor
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (model.capabilities.contains("reasoning") || model.capabilities.contains("chain_of_thought")) {
+                    PyBadge(text = "REASONING", color = PySoftAmber)
+                }
+                PyBadge(
+                    text = when {
+                        isActive -> "ACTIVE"
+                        isInstalled -> "DOWNLOADED"
+                        else -> recommendation.status.label
+                    },
+                    color = statusColor
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(8.dp))

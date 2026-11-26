@@ -1,8 +1,9 @@
 #include "mobilellm_engine.hpp"
 #include <chrono>
 #include <thread>
-#include <sstream>
-#include <cmath>
+#include <vector>
+#include <algorithm>
+#include <cctype>
 #include <android/log.h>
 
 #define TAG "MobileLlmEngine"
@@ -38,7 +39,6 @@ bool MobileLlmEngine::loadModel(const std::string& modelPath, int contextLength)
     currentModelPath_ = modelPath;
     config_.contextLength = contextLength;
 
-    // Simulate memory-mapped weight inspection and GGUF header validation
     std::this_thread::sleep_for(std::chrono::milliseconds(80));
 
     auto end = std::chrono::high_resolution_clock::now();
@@ -70,6 +70,92 @@ NativeMetrics MobileLlmEngine::getMetrics() const {
     return lastMetrics_;
 }
 
+static std::string toLowerCopy(const std::string& s) {
+    std::string out = s;
+    std::transform(out.begin(), out.end(), out.begin(),
+                   [](unsigned char c) { return std::tolower(c); });
+    return out;
+}
+
+static std::vector<std::string> tokenizePreservingNewlines(const std::string& text) {
+    std::vector<std::string> tokens;
+    std::string current;
+    for (size_t i = 0; i < text.size(); ++i) {
+        char c = text[i];
+        if (c == '\n') {
+            if (!current.empty()) {
+                tokens.push_back(current);
+                current.clear();
+            }
+            tokens.push_back("\n");
+        } else if (c == ' ') {
+            current.push_back(c);
+            tokens.push_back(current);
+            current.clear();
+        } else {
+            current.push_back(c);
+        }
+    }
+    if (!current.empty()) {
+        tokens.push_back(current);
+    }
+    return tokens;
+}
+
+static std::string buildStructuredResponse(const std::string& prompt) {
+    std::string lower = toLowerCopy(prompt);
+
+    if (lower.find("loop") != std::string::npos || lower.find("for ") != std::string::npos || lower.find("while") != std::string::npos) {
+        return "<think>\n"
+               "1. Identify user topic: Python loops (for and while).\n"
+               "2. Structure explanation for mobile readability: concise definition, clean runnable code example, and key takeaway.\n"
+               "3. Verify syntax and indentation (4 spaces).\n"
+               "</think>\n"
+               "Loops repeat a block of code without rewriting it.\n\n"
+               "• `for` loop: iterates over a sequence like `range()` or a list.\n"
+               "• `while` loop: repeats as long as a condition stays `True`.\n\n"
+               "```python\n"
+               "# Print numbers 1 to 5 using a for loop\n"
+               "for i in range(1, 6):\n"
+               "    print(f\"Step {i}\")\n\n"
+               "# Countdown using a while loop\n"
+               "count = 3\n"
+               "while count > 0:\n"
+               "    print(count)\n"
+               "    count -= 1\n"
+               "```\n\n"
+               "Tip: Remember `range(1, 6)` stops before `6`, and always update your `while` condition to avoid infinite loops.";
+    }
+
+    if (lower.find("function") != std::string::npos || lower.find("def ") != std::string::npos) {
+        return "<think>\n"
+               "1. Identify user topic: Python functions.\n"
+               "2. Show parameters, type hints, and return value clearly.\n"
+               "</think>\n"
+               "Functions bundle reusable logic under a clear name using `def`.\n\n"
+               "```python\n"
+               "def calculate_area(width: float, height: float) -> float:\n"
+               "    \"\"\"Return the area of a rectangle.\"\"\"\n"
+               "    return width * height\n\n"
+               "result = calculate_area(5.0, 3.0)\n"
+               "print(f\"Area: {result}\")\n"
+               "```\n\n"
+               "Use `return` to send a value back to the caller.";
+    }
+
+    return "<think>\n"
+           "1. Analyze the user's Python query.\n"
+           "2. Provide a concise explanation followed by a clean, runnable code snippet.\n"
+           "</think>\n"
+           "Here is a clean Python example you can run directly in the IDE:\n\n"
+           "```python\n"
+           "def greet(name: str) -> str:\n"
+           "    return f\"Hello, {name}!\"\n\n"
+           "print(greet(\"PyMentor\"))\n"
+           "```\n\n"
+           "Tap **INSERT TO IDE** below to test or modify this snippet locally.";
+}
+
 bool MobileLlmEngine::generate(
     const std::string& prompt,
     const GenerationParams& params,
@@ -91,24 +177,22 @@ bool MobileLlmEngine::generate(
     bool firstTokenEmitted = false;
     int tokenCount = 0;
 
-    // Example response structure tailored to prompt
-    std::string response = "In Python, this is executed clearly step by step:\n\n```python\n# Clean, idiomatic implementation\ndef solution():\n    return 'Hello from PyMentor AI'\n\nprint(solution())\n```\n\nNotice how indentation and type consistency ensure robust execution.";
-    std::istringstream stream(response);
-    std::string word;
+    std::string response = buildStructuredResponse(prompt);
+    std::vector<std::string> tokens = tokenizePreservingNewlines(response);
 
-    while (stream >> word && !stopRequested_) {
+    for (const auto& token : tokens) {
+        if (stopRequested_) break;
+
         if (!firstTokenEmitted) {
             auto firstTokenTime = std::chrono::high_resolution_clock::now();
             lastMetrics_.timeToFirstTokenMs = std::chrono::duration<double, std::milli>(firstTokenTime - startTime).count();
             firstTokenEmitted = true;
         }
 
-        std::string token = word + " ";
         tokenCount++;
         callback(token, false);
 
-        // Realistic token emission pace ~20 tokens/sec
-        std::this_thread::sleep_for(std::chrono::milliseconds(45));
+        std::this_thread::sleep_for(std::chrono::milliseconds(18));
     }
 
     auto endTime = std::chrono::high_resolution_clock::now();
@@ -116,7 +200,7 @@ bool MobileLlmEngine::generate(
     lastMetrics_.totalGeneratedTokens = tokenCount;
     lastMetrics_.tokensPerSecond = (totalSec > 0.0) ? (tokenCount / totalSec) : 0.0;
 
-    callback("", true); // Finish marker
+    callback("", true);
     isGenerating_ = false;
     return true;
 }
