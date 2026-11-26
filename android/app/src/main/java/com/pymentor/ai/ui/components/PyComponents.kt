@@ -9,48 +9,108 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pymentor.ai.ui.theme.*
 
 /**
- * Standard Surface Card with developer aesthetic and subtle border.
+ * Industrial Control Panel Card with dark charcoal surface, subtle 3D depth,
+ * thin low-contrast border, and optional numbered section header (e.g. "01 / AI ENGINE").
+ */
+@Composable
+fun InstrumentCard(
+    modifier: Modifier = Modifier,
+    sectionNumber: String? = null,
+    sectionTitle: String? = null,
+    statusDotColor: Color? = null,
+    isStatusPulsing: Boolean = false,
+    backgroundColor: Color = PyCardBackground,
+    borderColor: Color = PySurfaceBorder,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val shape = RoundedCornerShape(PySpacing.cardRadius)
+    val surfaceBrush = Brush.verticalGradient(
+        colors = listOf(
+            backgroundColor.copy(alpha = 1f),
+            PyBackgroundSecondary
+        )
+    )
+
+    Column(
+        modifier = modifier
+            .shadow(elevation = PySpacing.cardElevation, shape = shape, clip = false)
+            .clip(shape)
+            .background(surfaceBrush)
+            .border(PySpacing.cardBorder, borderColor, shape)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(PySpacing.cardPadding)
+    ) {
+        if (sectionTitle != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val label = if (sectionNumber != null) {
+                    "$sectionNumber / ${sectionTitle.uppercase()}"
+                } else {
+                    sectionTitle.uppercase()
+                }
+                Text(
+                    text = label,
+                    style = PySectionHeaderStyle,
+                    color = PyTextSecondary
+                )
+                if (statusDotColor != null) {
+                    PulsingStatusDot(
+                        color = statusDotColor,
+                        isPulsing = isStatusPulsing,
+                        size = 7.dp
+                    )
+                }
+            }
+        }
+        content()
+    }
+}
+
+/**
+ * Standard Surface Card with industrial developer aesthetic.
  */
 @Composable
 fun PyCard(
     modifier: Modifier = Modifier,
-    backgroundColor: Color = PySurfaceDark,
-    borderColor: Color = PyBorderSubtle,
+    backgroundColor: Color = PyCardBackground,
+    borderColor: Color = PySurfaceBorder,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(10.dp)
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .background(backgroundColor)
-            .border(1.dp, borderColor, shape)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(16.dp),
+    InstrumentCard(
+        modifier = modifier,
+        backgroundColor = backgroundColor,
+        borderColor = borderColor,
+        onClick = onClick,
         content = content
     )
 }
 
 /**
- * High-contrast Action Button.
+ * High-contrast industrial Action Button.
  */
 @Composable
 fun PyButton(
@@ -63,12 +123,12 @@ fun PyButton(
     isDestructive: Boolean = false
 ) {
     val containerColor = when {
-        isDestructive -> PyAccentRed
-        isPrimary -> PyAccentBlue
-        else -> PySurfaceElevated
+        isDestructive -> PyStatusError
+        isPrimary -> PySignalOrange
+        else -> PyCardElevated
     }
     val contentColor = when {
-        isDestructive -> PyTextPrimary
+        isDestructive -> PyBackground
         isPrimary -> PyBackground
         else -> PyTextPrimary
     }
@@ -77,70 +137,74 @@ fun PyButton(
         onClick = onClick,
         modifier = modifier.heightIn(min = 44.dp),
         enabled = enabled,
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(10.dp),
+        border = if (!isPrimary && !isDestructive) androidx.compose.foundation.BorderStroke(1.dp, PySurfaceBorder) else null,
         colors = ButtonDefaults.buttonColors(
             containerColor = containerColor,
             contentColor = contentColor,
-            disabledContainerColor = PySurfaceElevated.copy(alpha = 0.5f),
+            disabledContainerColor = PyCardElevated.copy(alpha = 0.5f),
             disabledContentColor = PyTextMuted
         ),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
     ) {
         if (icon != null) {
-            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(8.dp))
         }
         Text(
-            text = text,
+            text = text.uppercase(),
+            fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 14.sp
+            fontSize = 12.sp,
+            letterSpacing = 0.6.sp
         )
     }
 }
 
 /**
- * Hardware / Model status badge pill.
+ * Compact uppercase monospace status badge.
  */
 @Composable
 fun PyBadge(
     text: String,
     modifier: Modifier = Modifier,
-    color: Color = PyAccentBlue,
-    backgroundColor: Color = color.copy(alpha = 0.15f)
+    color: Color = PySignalOrange,
+    backgroundColor: Color = color.copy(alpha = 0.14f)
 ) {
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
             .background(backgroundColor)
-            .border(1.dp, color.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+            .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
             .padding(horizontal = 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
-            text = text,
+            text = text.uppercase(),
             color = color,
-            fontSize = 11.sp,
+            fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold,
-            fontFamily = FontFamily.Monospace
+            fontFamily = FontFamily.Monospace,
+            letterSpacing = 0.7.sp
         )
     }
 }
 
 /**
- * Animated Progress Bar with percentage and speed tags.
+ * Minimal Linear Progress Bar with smooth state animation.
  */
 @Composable
 fun PyProgressBar(
     progress: Float,
     modifier: Modifier = Modifier,
-    activeColor: Color = PyAccentBlue,
-    trackColor: Color = PySurfaceElevated
+    activeColor: Color = PySignalOrange,
+    trackColor: Color = PyCardElevated
 ) {
     val animatedProgress by animateFloatAsState(targetValue = progress.coerceIn(0f, 1f), label = "prog")
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(6.dp)
+            .height(5.dp)
             .clip(RoundedCornerShape(3.dp))
             .background(trackColor)
     ) {
@@ -155,7 +219,6 @@ fun PyProgressBar(
 
 /**
  * Mobile Coding Keyboard Symbols Bar.
- * Provides quick access to symbols hard to type on mobile virtual keyboards.
  */
 @Composable
 fun PySymbolKeyboardBar(
@@ -166,24 +229,25 @@ fun PySymbolKeyboardBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(PySurfaceElevated)
+            .background(PyBackgroundSecondary)
+            .border(1.dp, PySurfaceBorderSubtle)
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(horizontal = 6.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         symbols.forEach { sym ->
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(PySurfaceDark)
-                    .border(1.dp, PyBorderSubtle, RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(PyCardElevated)
+                    .border(1.dp, PySurfaceBorder, RoundedCornerShape(8.dp))
                     .clickable { onSymbolClick(sym) }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = sym,
-                    color = PyTextPrimary,
+                    color = if (sym == "Tab" || sym == ":") PySignalOrange else PyTextPrimary,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp
@@ -206,13 +270,12 @@ fun PyCodeBlock(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(PySurfaceDark)
-            .border(1.dp, PyBorderSubtle, RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .background(PyCardElevated)
+            .border(1.dp, PySurfaceBorder, RoundedCornerShape(12.dp))
             .padding(12.dp)
             .horizontalScroll(rememberScrollState())
     ) {
-        // Line numbers column
         Column(
             modifier = Modifier.padding(end = 12.dp),
             horizontalAlignment = Alignment.End
@@ -226,15 +289,13 @@ fun PyCodeBlock(
                 )
             }
         }
-        // Vertical divider
         Box(
             modifier = Modifier
                 .width(1.dp)
                 .fillMaxHeight()
-                .background(PyBorderSubtle)
+                .background(PySurfaceBorder)
         )
         Spacer(modifier = Modifier.width(12.dp))
-        // Code lines
         Column {
             lines.forEach { line ->
                 Text(
@@ -248,7 +309,7 @@ fun PyCodeBlock(
 }
 
 /**
- * Interactive Terminal / Console output buffer.
+ * Instrument-styled Terminal / Console output buffer.
  */
 @Composable
 fun PyTerminalConsole(
@@ -261,9 +322,9 @@ fun PyTerminalConsole(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFF010409))
-            .border(1.dp, PyBorderSubtle, RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .background(PyTerminalSurface)
+            .border(1.dp, PySurfaceBorder, RoundedCornerShape(14.dp))
             .padding(12.dp)
     ) {
         Row(
@@ -272,40 +333,50 @@ fun PyTerminalConsole(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (isRunning) PyAccentGreen else if (exitCode == 0) PyAccentBlue else PyTextMuted)
+                PulsingStatusDot(
+                    color = when {
+                        isRunning -> PySignalOrange
+                        exitCode == 0 -> PyStatusSuccess
+                        exitCode != null -> PyStatusError
+                        else -> PyTextMuted
+                    },
+                    isPulsing = isRunning,
+                    size = 7.dp
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (isRunning) "RUNNING" else "TERMINAL",
-                    style = PyCodeStyle,
-                    color = PyTextSecondary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp
-                )
+                Column {
+                    Text(
+                        text = if (isRunning) "PYMENTOR TERMINAL · RUNNING" else "PYMENTOR TERMINAL",
+                        style = PySectionHeaderStyle,
+                        color = PyTextPrimary
+                    )
+                    Text(
+                        text = "LOCAL PYTHON ENVIRONMENT",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp,
+                        color = PyTextMuted
+                    )
+                }
                 if (exitCode != null) {
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
                     PyBadge(
-                        text = "exit: $exitCode",
-                        color = if (exitCode == 0) PyAccentGreen else PyAccentRed
+                        text = "EXIT CODE: $exitCode",
+                        color = if (exitCode == 0) PyStatusSuccess else PyStatusError
                     )
                 }
             }
 
             if (isRunning && onStopExecution != null) {
                 PyButton(
-                    text = "Kill",
+                    text = "Stop",
                     onClick = onStopExecution,
                     isDestructive = true,
-                    modifier = Modifier.height(30.dp)
+                    modifier = Modifier.height(32.dp)
                 )
             }
         }
 
-        Divider(modifier = Modifier.padding(vertical = 8.dp), color = PyBorderSubtle)
+        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = PySurfaceBorder)
 
         Box(
             modifier = Modifier
@@ -313,10 +384,20 @@ fun PyTerminalConsole(
                 .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState())
         ) {
+            val displayText = if (output.isEmpty()) {
+                "$ python main.py\n_ Ready for local execution."
+            } else {
+                output
+            }
+            val textColor = when {
+                output.contains("stderr:") || output.contains("[ERROR]") || (exitCode != null && exitCode != 0) -> PyStatusError
+                output.isEmpty() -> PyTextMuted
+                else -> PyTextPrimary
+            }
             Text(
-                text = if (output.isEmpty()) "> Process ready. Output will appear here." else output,
+                text = displayText,
                 style = PyCodeStyle,
-                color = if (output.isEmpty()) PyTextMuted else PyTextPrimary
+                color = textColor
             )
         }
     }

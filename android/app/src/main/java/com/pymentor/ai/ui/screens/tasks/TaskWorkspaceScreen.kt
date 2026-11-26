@@ -1,9 +1,9 @@
 package com.pymentor.ai.ui.screens.tasks
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -13,14 +13,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pymentor.ai.core.model.TaskChallenge
 import com.pymentor.ai.core.model.TaskEvaluationResult
-import com.pymentor.ai.ui.components.PyBadge
-import com.pymentor.ai.ui.components.PyButton
-import com.pymentor.ai.ui.components.PyCard
-import com.pymentor.ai.ui.components.PySymbolKeyboardBar
+import com.pymentor.ai.ui.components.*
 import com.pymentor.ai.ui.theme.*
 
 @Composable
@@ -35,18 +34,21 @@ fun TaskWorkspaceScreen(
     modifier: Modifier = Modifier
 ) {
     var showHint by remember { mutableStateOf(false) }
+    val isPassed = evaluationResult?.isPassed == true
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(PyBackground)
     ) {
-        // Task Header & Instructions
-        Column(
+        // Technical Task Header Card
+        InstrumentCard(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(PySurfaceDark)
-                .padding(16.dp)
+                .padding(12.dp),
+            sectionNumber = task.id.uppercase(),
+            sectionTitle = "PYTHON / ${task.topic.uppercase()}",
+            statusDotColor = if (isPassed) PyStatusSuccess else PySignalOrange
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -54,65 +56,72 @@ fun TaskWorkspaceScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = task.title,
+                    text = task.title.uppercase(),
                     style = PyTypography.titleMedium,
-                    color = PyTextPrimary
+                    color = PyTextPrimary,
+                    modifier = Modifier.weight(1f)
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PyBadge(text = "${task.xp} XP", color = PyAccentAmber)
-                    PyBadge(text = task.difficulty.uppercase(), color = PyAccentBlue)
+                    PyBadge(text = "XP: ${task.xp}", color = PySoftAmber)
+                    PyBadge(text = task.difficulty.uppercase(), color = PyStatusInfo)
                 }
             }
 
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = task.instructions,
-                style = PyTypography.bodyMedium,
-                color = PyTextSecondary
+                text = "STATUS: ${if (isPassed) "COMPLETED" else "NOT COMPLETED"}",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                color = if (isPassed) PyStatusSuccess else PyTextMuted
             )
 
-            // Hints toggle
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = task.instructions,
+                style = PyTypography.bodyMedium,
+                color = PyTextPrimary
+            )
+
             if (task.hints.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    PyButton(
-                        text = if (showHint) "Hide Hint" else "Show Hint (${task.hints.size})",
-                        onClick = { showHint = !showHint },
-                        icon = Icons.Default.Lightbulb,
-                        isPrimary = false,
-                        modifier = Modifier.height(30.dp)
-                    )
-                }
+                Spacer(modifier = Modifier.height(10.dp))
+                PyButton(
+                    text = if (showHint) "Hide Hint" else "Show Hint (${task.hints.size})",
+                    onClick = { showHint = !showHint },
+                    icon = Icons.Default.Lightbulb,
+                    isPrimary = false,
+                    modifier = Modifier.height(34.dp)
+                )
                 if (showHint) {
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "💡 " + task.hints.first(),
+                        text = "HINT: ${task.hints.first()}",
                         style = PyTypography.labelSmall,
-                        color = PyAccentAmber
+                        color = PySoftAmber
                     )
                 }
             }
         }
 
-        // Editor Section
+        // Editor Surface
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(8.dp)
+                .background(PyBackground)
+                .border(1.dp, PySurfaceBorderSubtle)
+                .padding(12.dp)
         ) {
             BasicTextField(
                 value = userCode,
                 onValueChange = onCodeChange,
                 textStyle = PyCodeStyle,
-                cursorBrush = SolidColor(PyAccentBlue),
+                cursorBrush = SolidColor(PySignalOrange),
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
             )
         }
 
-        // Programming keyboard symbols toolbar
         PySymbolKeyboardBar(
             onSymbolClick = { sym ->
                 val addition = if (sym == "Tab") "    " else sym
@@ -120,33 +129,19 @@ fun TaskWorkspaceScreen(
             }
         )
 
-        // Evaluation Result banner
         if (evaluationResult != null) {
-            val isPassed = evaluationResult.isPassed
-            PyCard(
+            InstrumentCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(8.dp),
-                borderColor = if (isPassed) PyAccentGreen else PyAccentRed
+                    .padding(10.dp),
+                sectionTitle = if (evaluationResult.isPassed) "VERIFICATION · PASSED (+${evaluationResult.earnedXp} XP)" else "VERIFICATION · FAILED",
+                statusDotColor = if (evaluationResult.isPassed) PyStatusSuccess else PyStatusError,
+                borderColor = if (evaluationResult.isPassed) PyStatusSuccess.copy(alpha = 0.6f) else PyStatusError.copy(alpha = 0.6f)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        if (isPassed) Icons.Default.CheckCircle else Icons.Default.Cancel,
-                        contentDescription = null,
-                        tint = if (isPassed) PyAccentGreen else PyAccentRed
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (isPassed) "PASSED (+${evaluationResult.earnedXp} XP)" else "TEST FAILED",
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                        color = if (isPassed) PyAccentGreen else PyAccentRed
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = evaluationResult.feedbackMessage,
                     style = PyTypography.bodyMedium,
-                    color = PyTextSecondary
+                    color = PyTextPrimary
                 )
             }
         }
@@ -155,7 +150,8 @@ fun TaskWorkspaceScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(PySurfaceDark)
+                .background(PyBackgroundSecondary)
+                .border(1.dp, PySurfaceBorderSubtle)
                 .padding(12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically

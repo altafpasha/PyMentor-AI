@@ -2,18 +2,20 @@ package com.pymentor.ai.ui.screens.benchmark
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.pymentor.ai.benchmark.BenchmarkMode
 import com.pymentor.ai.benchmark.BenchmarkResult
-import com.pymentor.ai.ui.components.PyBadge
-import com.pymentor.ai.ui.components.PyButton
-import com.pymentor.ai.ui.components.PyCard
+import com.pymentor.ai.ui.components.*
 import com.pymentor.ai.ui.theme.*
 
 @Composable
@@ -30,46 +32,46 @@ fun BenchmarkScreen(
         modifier = modifier
             .fillMaxSize()
             .background(PyBackground)
-            .padding(16.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "AI Benchmark Suite",
+            text = "AI BENCHMARK SUITE",
             style = PyTypography.headlineMedium,
             color = PyTextPrimary
         )
         Text(
-            text = "Measure on-device token speed, latency, and thermal stability",
-            style = PyTypography.bodyMedium,
+            text = "ON-DEVICE INFERENCE LATENCY & THROUGHPUT",
+            style = PyTypography.labelSmall,
             color = PyTextSecondary
         )
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Active Model Pill
-        PyCard(modifier = Modifier.fillMaxWidth()) {
+        InstrumentCard(
+            sectionNumber = "01",
+            sectionTitle = "TARGET MODEL",
+            statusDotColor = PySignalOrange,
+            isStatusPulsing = isRunning
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(text = "Target Model", style = PyTypography.labelSmall, color = PyTextSecondary)
-                    Text(text = activeModelName, style = PyTypography.titleMedium, color = PyTextPrimary)
-                }
-                PyBadge(text = "LOCAL ONLY", color = PyAccentGreen)
+                Text(text = activeModelName.uppercase(), style = PyTypography.titleMedium, color = PyTextPrimary)
+                PyBadge(text = "LOCAL ONLY", color = PyStatusSuccess)
+            }
+            if (isRunning) {
+                Spacer(modifier = Modifier.height(10.dp))
+                SignalWave(isActive = true)
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Mode Selector Cards
         BenchmarkMode.values().forEach { mode ->
             val isSelected = selectedMode == mode
-            PyCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                borderColor = if (isSelected) PyAccentBlue else PyBorderSubtle,
+            InstrumentCard(
+                modifier = Modifier.fillMaxWidth(),
+                borderColor = if (isSelected) PySignalOrange else PySurfaceBorder,
                 onClick = { selectedMode = mode }
             ) {
                 Row(
@@ -78,40 +80,65 @@ fun BenchmarkScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(text = mode.title, style = PyTypography.titleMedium, color = PyTextPrimary)
-                        Text(text = "Max Tokens: ${mode.maxTokens}", style = PyTypography.labelSmall, color = PyTextSecondary)
+                        Text(text = mode.title.uppercase(), style = PyTypography.titleMedium, color = PyTextPrimary)
+                        Text(text = "MAX TOKENS: ${mode.maxTokens}", style = PyTypography.labelSmall, color = PyTextSecondary)
                     }
                     RadioButton(
                         selected = isSelected,
-                        onClick = { selectedMode = mode }
+                        onClick = { selectedMode = mode },
+                        colors = RadioButtonDefaults.colors(selectedColor = PySignalOrange)
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Run Button
         PyButton(
-            text = if (isRunning) "Benchmarking In Progress..." else "Start ${selectedMode.title}",
+            text = if (isRunning) "Benchmarking..." else "Start ${selectedMode.title}",
             onClick = { onRunBenchmark(selectedMode) },
             icon = Icons.Default.Speed,
             enabled = !isRunning,
             modifier = Modifier.fillMaxWidth()
         )
 
-        // Results Card
         if (lastResult != null) {
-            Spacer(modifier = Modifier.height(16.dp))
-            PyCard(modifier = Modifier.fillMaxWidth(), borderColor = PyAccentGreen) {
-                Text(text = "Benchmark Results", style = PyTypography.titleMedium, color = PyTextPrimary)
-                Divider(modifier = Modifier.padding(vertical = 8.dp), color = PyBorderSubtle)
-
-                ResultRow(label = "Tokens Per Second", value = String.format("%.2f tps", lastResult.tokensPerSecond))
-                ResultRow(label = "Time To First Token", value = String.format("%.1f ms", lastResult.timeToFirstTokenMs))
-                ResultRow(label = "Model Load Duration", value = String.format("%.1f ms", lastResult.loadDurationMs))
-                ResultRow(label = "Total Output Tokens", value = "${lastResult.totalTokens} tokens")
-                ResultRow(label = "Thermal Status", value = lastResult.finalThermalState.label)
+            InstrumentCard(
+                sectionNumber = "02",
+                sectionTitle = "MEASURED TELEMETRY",
+                statusDotColor = PyStatusSuccess,
+                borderColor = PyStatusSuccess.copy(alpha = 0.5f)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Column {
+                        Text(
+                            text = String.format("%.1f", lastResult.tokensPerSecond),
+                            style = PyTelemetryNumberStyle,
+                            color = PySignalOrange
+                        )
+                        Text(
+                            text = "TOKENS / SEC",
+                            style = PyTypography.labelSmall,
+                            color = PyTextSecondary
+                        )
+                    }
+                    Box(modifier = Modifier.width(150.dp)) {
+                        MiniBarChart(
+                            values = listOf(
+                                (lastResult.tokensPerSecond * 0.7f).toFloat(),
+                                (lastResult.tokensPerSecond * 0.85f).toFloat(),
+                                lastResult.tokensPerSecond.toFloat()
+                            )
+                        )
+                    }
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = PySurfaceBorderSubtle)
+                ResultRow(label = "TIME TO FIRST TOKEN", value = String.format("%.1f ms", lastResult.timeToFirstTokenMs))
+                ResultRow(label = "MODEL LOAD DURATION", value = String.format("%.1f ms", lastResult.loadDurationMs))
+                ResultRow(label = "OUTPUT TOKENS", value = "${lastResult.totalTokens} tokens")
+                ResultRow(label = "THERMAL STATUS", value = lastResult.finalThermalState.label.uppercase())
             }
         }
     }
@@ -122,10 +149,20 @@ private fun ResultRow(label: String, value: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = 3.dp),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(text = label, style = PyTypography.bodyMedium, color = PyTextSecondary)
-        Text(text = value, style = PyTypography.titleMedium, color = PyAccentBlue)
+        Text(
+            text = label,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            color = PyTextSecondary
+        )
+        Text(
+            text = value,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            color = PyTextPrimary
+        )
     }
 }

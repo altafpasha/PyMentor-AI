@@ -1,35 +1,39 @@
 package com.pymentor.ai.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 
-private val PyDarkColorScheme = darkColorScheme(
-    primary = PyAccentBlue,
+private val PyIndustrialColorScheme = darkColorScheme(
+    primary = PySignalOrange,
     onPrimary = PyBackground,
-    primaryContainer = PySurfaceElevated,
+    primaryContainer = PyMutedOrange,
     onPrimaryContainer = PyTextPrimary,
-    secondary = PyAccentPurple,
+    secondary = PySoftAmber,
     onSecondary = PyBackground,
+    secondaryContainer = PyCardElevated,
+    onSecondaryContainer = PyTextPrimary,
+    tertiary = PyStatusInfo,
+    onTertiary = PyBackground,
     background = PyBackground,
     onBackground = PyTextPrimary,
-    surface = PySurfaceDark,
+    surface = PyCardBackground,
     onSurface = PyTextPrimary,
-    surfaceVariant = PySurfaceElevated,
+    surfaceVariant = PyCardElevated,
     onSurfaceVariant = PyTextSecondary,
-    outline = PyBorderSubtle,
-    error = PyAccentRed,
+    outline = PySurfaceBorder,
+    outlineVariant = PySurfaceBorderSubtle,
+    error = PyStatusError,
     onError = PyBackground
 )
 
 @Composable
 fun PyMentorTheme(
-    darkTheme: Boolean = true, // Dark-first default
+    darkTheme: Boolean = true,
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = PyDarkColorScheme,
+        colorScheme = PyIndustrialColorScheme,
         typography = PyTypography,
         shapes = PyShapes,
         content = content

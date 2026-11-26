@@ -4,18 +4,49 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.pymentor.ai.benchmark.BenchmarkEngine
+import com.pymentor.ai.benchmark.BenchmarkResult
+import com.pymentor.ai.core.device.DefaultDeviceProfileService
+import com.pymentor.ai.core.model.*
+import com.pymentor.ai.core.storage.StorageManager
+import com.pymentor.ai.feature.ide.IdeViewModel
+import com.pymentor.ai.feature.projects.ProjectItem
+import com.pymentor.ai.feature.projects.ProjectManager
+import com.pymentor.ai.feature.tasks.TaskTestRunner
+import com.pymentor.ai.feature.tutor.TutorOrchestrator
+import com.pymentor.ai.modelmanager.RecommendationEngine
+import com.pymentor.ai.python.executor.DefaultPythonExecutor
+import com.pymentor.ai.runtime.DefaultAiInferenceEngine
+import com.pymentor.ai.runtime.EngineState
 import com.pymentor.ai.ui.navigation.BottomNavItems
 import com.pymentor.ai.ui.navigation.Screen
+import com.pymentor.ai.ui.screens.benchmark.BenchmarkScreen
+import com.pymentor.ai.ui.screens.device.DeviceProfileScreen
+import com.pymentor.ai.ui.screens.home.HomeDashboardScreen
+import com.pymentor.ai.ui.screens.home.HomeDashboardState
+import com.pymentor.ai.ui.screens.ide.MobileIdeScreen
+import com.pymentor.ai.ui.screens.learn.CurriculumScreen
+import com.pymentor.ai.ui.screens.models.ModelCatalogScreen
+import com.pymentor.ai.ui.screens.projects.ProjectListScreen
+import com.pymentor.ai.ui.screens.tasks.TaskWorkspaceScreen
+import com.pymentor.ai.ui.screens.tutor.TutorChatScreen
 import com.pymentor.ai.ui.theme.*
+import kotlinx.coroutines.launch
+import java.io.File
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -30,123 +61,411 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun MainAppScaffold() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: Screen.Home.route
 
-    Scaffold(
-        bottomBar = {
-            NavigationBar(
-                containerColor = PySurfaceDark,
-                contentColor = PyTextPrimary,
-                tonalElevation = 8.dp
+    // Core services initialized locally
+    val storageManager = remember { StorageManager(context) }
+    val deviceService = remember { DefaultDeviceProfileService(context) }
+    val inferenceEngine = remember { DefaultAiInferenceEngine() }
+    val pythonExecutor = remember { DefaultPythonExecutor() }
+    val ideViewModel = remember { IdeViewModel(pythonExecutor, scope) }
+    val tutorOrchestrator = remember { TutorOrchestrator(inferenceEngine, scope) }
+    val taskRunner = remember { TaskTestRunner(pythonExecutor) }
+    val projectManager = remember { ProjectManager(storageManager.projectsDir) }
+    val benchmarkEngine = remember { BenchmarkEngine(inferenceEngine) }
+
+    // Observed states
+    val deviceProfile by deviceService.cachedProfile.collectAsState()
+    val engineState by inferenceEngine.state.collectAsState()
+    val lastMetrics by inferenceEngine.lastMetrics.collectAsState()
+    val ideState by ideViewModel.uiState.collectAsState()
+    val tutorState by tutorOrchestrator.uiState.collectAsState()
+
+    var projects by remember { mutableStateOf<List<ProjectItem>>(emptyList()) }
+    var activeModelName by remember { mutableStateOf<String?>(null) }
+    var lastBenchmark by remember { mutableStateOf<BenchmarkResult?>(null) }
+    var isBenchmarkRunning by remember { mutableStateOf(false) }
+
+    // Sample initial curriculum & task state backed by real execution
+    val curriculumLevels = remember { defaultOfflineCurriculum() }
+    val activeTask = remember { curriculumLevels.first().tasks.first() }
+    var taskCode by remember { mutableStateOf(activeTask.starterCode) }
+    var taskResult by remember { mutableStateOf<TaskEvaluationResult?>(null) }
+    var isRunningTask by remember { mutableStateOf(false) }
+    var totalXp by remember { mutableIntStateOf(0) }
+    var tasksCompletedCount by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(Unit) {
+        deviceService.scanDevice()
+        projects = projectManager.listProjects()
+    }
+
+    val dashboardState = HomeDashboardState(
+        activeModelName = activeModelName,
+        inferenceBackend = if (deviceProfile?.isVulkanSupported == true) "CPU / NEON" else "CPU / NEON",
+        engineState = engineState,
+        lastMetrics = lastMetrics,
+        deviceProfile = deviceProfile,
+        currentLearningLevel = 1,
+        currentLearningPath = curriculumLevels.first().title,
+        lessonsCompleted = 0,
+        totalLessons = curriculumLevels.size,
+        tasksCompleted = tasksCompletedCount,
+        totalTasks = 20,
+        totalXp = totalXp,
+        activeProjectName = projects.firstOrNull()?.metadata?.name,
+        activeProjectFile = ideState.activeFile?.name ?: "main.py",
+        activeProjectFileCount = projects.firstOrNull()?.fileCount ?: 1,
+        activeProjectLastOpened = if (projects.isNotEmpty()) "Today" else "Never",
+        pythonRuntimeStatus = if (ideState.isRunning) "RUNNING" else "READY",
+        lastPythonExecution = if (ideState.exitCode != null) "EXIT CODE: ${ideState.exitCode}" else "No runs yet",
+        currentTaskTitle = activeTask.title,
+        currentTaskDifficulty = activeTask.difficulty.uppercase(),
+        currentTaskCompleted = taskResult?.isPassed == true,
+        lastAiTopic = tutorState.messages.lastOrNull()?.content?.take(28) ?: "No conversations yet",
+        recentTpsHistory = lastMetrics?.let { listOf((it.tokensPerSecond * 0.8).toFloat(), it.tokensPerSecond.toFloat()) } ?: emptyList(),
+        recentActivityPoints = if (totalXp > 0) listOf(0.2f, 0.5f, 0.8f, 1.0f) else emptyList()
+    )
+
+    val navigateTo: (String) -> Unit = { route ->
+        if (currentRoute != route) {
+            navController.navigate(route) {
+                popUpTo(Screen.Home.route) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(PyBackground)) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            containerColor = PyBackground,
+            bottomBar = {
+                if (!useRail) {
+                    NavigationBar(
+                        containerColor = PyBackgroundSecondary,
+                        contentColor = PyTextPrimary,
+                        tonalElevation = 0.dp,
+                        modifier = Modifier.border(1.dp, PySurfaceBorderSubtle)
+                    ) {
+                        BottomNavItems.forEach { screen ->
+                            val selected = currentRoute == screen.route
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { navigateTo(screen.route) },
+                                icon = { Icon(screen.icon, contentDescription = screen.title, modifier = Modifier.size(20.dp)) },
+                                label = {
+                                    Text(
+                                        text = screen.title,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        letterSpacing = 0.6.sp
+                                    )
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = PySignalOrange,
+                                    selectedTextColor = PySignalOrange,
+                                    indicatorColor = PyCardElevated,
+                                    unselectedIconColor = PyTextSecondary,
+                                    unselectedTextColor = PyTextSecondary
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
             ) {
-                BottomNavItems.forEach { screen ->
-                    val selected = currentRoute == screen.route
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = {
-                            if (currentRoute != screen.route) {
-                                navController.navigate(screen.route) {
-                                    popUpTo(Screen.Home.route) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
+                if (useRail) {
+                    NavigationRail(
+                        containerColor = PyBackgroundSecondary,
+                        contentColor = PyTextPrimary,
+                        modifier = Modifier.border(1.dp, PySurfaceBorderSubtle)
+                    ) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        BottomNavItems.forEach { screen ->
+                            val selected = currentRoute == screen.route
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateTo(screen.route) },
+                                icon = { Icon(screen.icon, contentDescription = screen.title, modifier = Modifier.size(20.dp)) },
+                                label = {
+                                    Text(
+                                        text = screen.title,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = PySignalOrange,
+                                    selectedTextColor = PySignalOrange,
+                                    indicatorColor = PyCardElevated,
+                                    unselectedIconColor = PyTextSecondary,
+                                    unselectedTextColor = PyTextSecondary
+                                )
+                            )
+                        }
+                    }
+                }
+
+                NavHost(
+                    navController = navController,
+                    startDestination = Screen.Home.route,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .background(PyBackground)
+                ) {
+                    composable(Screen.Home.route) {
+                        HomeDashboardScreen(
+                            state = dashboardState,
+                            onNavigate = navigateTo,
+                            onToggleModelLoad = {
+                                scope.launch {
+                                    if (engineState == EngineState.Ready) {
+                                        inferenceEngine.unloadModel()
+                                        activeModelName = null
+                                    }
+                                }
+                            },
+                            onRunQuickPython = {
+                                ideViewModel.runCode(storageManager.projectsDir)
+                                navigateTo(Screen.IDE.route)
+                            }
+                        )
+                    }
+                    composable(Screen.Learn.route) {
+                        CurriculumScreen(
+                            levels = curriculumLevels,
+                            completedLevelCount = if (tasksCompletedCount > 0) 1 else 0,
+                            onSelectLevel = {},
+                            onTryTask = { navigateTo(Screen.Tasks.route) }
+                        )
+                    }
+                    composable(Screen.Tasks.route) {
+                        TaskWorkspaceScreen(
+                            task = activeTask,
+                            userCode = taskCode,
+                            onCodeChange = { taskCode = it },
+                            onRunTests = {
+                                scope.launch {
+                                    isRunningTask = true
+                                    val workspace = File(storageManager.projectsDir, "task_sandbox")
+                                    val result = taskRunner.evaluateTask(activeTask, taskCode, workspace)
+                                    taskResult = result
+                                    if (result.isPassed && tasksCompletedCount == 0) {
+                                        tasksCompletedCount = 1
+                                        totalXp += result.earnedXp
+                                    }
+                                    isRunningTask = false
+                                }
+                            },
+                            isRunningTests = isRunningTask,
+                            evaluationResult = taskResult,
+                            onRequestHint = { navigateTo(Screen.AI.route) }
+                        )
+                    }
+                    composable(Screen.IDE.route) {
+                        MobileIdeScreen(
+                            state = ideState,
+                            onCodeChange = { ideViewModel.updateCode(it) },
+                            onUndo = { ideViewModel.undo() },
+                            onRedo = { ideViewModel.redo() },
+                            onRunCode = { ideViewModel.runCode(storageManager.projectsDir) },
+                            onStopCode = { ideViewModel.stopCode() },
+                            onApplyAiDiff = { ideViewModel.applyAiDiff() },
+                            onRejectAiDiff = { ideViewModel.rejectAiDiff() },
+                            onOpenFiles = { navigateTo(Screen.Projects.route) },
+                            onOpenAi = { navigateTo(Screen.AI.route) }
+                        )
+                    }
+                    composable(Screen.AI.route) {
+                        TutorChatScreen(
+                            state = tutorState,
+                            activeModelName = activeModelName,
+                            isModelReady = engineState == EngineState.Ready,
+                            onSendMessage = { msg -> tutorOrchestrator.sendMessage(msg, ideState.activeFile?.content ?: "") },
+                            onModeChange = { tutorOrchestrator.setMode(it) },
+                            onStopGeneration = { tutorOrchestrator.stopGeneration() },
+                            onClearChat = { tutorOrchestrator.clearChat() },
+                            onNextHint = { tutorOrchestrator.incrementHintLevel() },
+                            onInsertCodeToIde = { code ->
+                                ideViewModel.updateCode(code)
+                                navigateTo(Screen.IDE.route)
+                            }
+                        )
+                    }
+                    composable(Screen.Models.route) {
+                        val profile = deviceProfile
+                        val recs = remember(profile) {
+                            if (profile != null) RecommendationEngine.rankRecommendations(profile, sampleCatalogModels())
+                            else emptyList()
+                        }
+                        ModelCatalogScreen(
+                            recommendations = recs,
+                            onDownloadClick = { modelId ->
+                                activeModelName = modelId
+                                scope.launch {
+                                    inferenceEngine.loadModel(storageManager.getModelFile("$modelId.gguf").absolutePath)
                                 }
                             }
-                        },
-                        icon = { Icon(screen.icon, contentDescription = screen.title) },
-                        label = { Text(screen.title) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = PyAccentBlue,
-                            selectedTextColor = PyAccentBlue,
-                            indicatorColor = PySurfaceElevated,
-                            unselectedIconColor = PyTextSecondary,
-                            unselectedTextColor = PyTextSecondary
                         )
-                    )
+                    }
+                    composable(Screen.DeviceProfile.route) {
+                        val profile = deviceProfile
+                        if (profile != null) {
+                            DeviceProfileScreen(profile = profile)
+                        }
+                    }
+                    composable(Screen.Projects.route) {
+                        ProjectListScreen(
+                            projects = projects,
+                            onSelectProject = { navigateTo(Screen.IDE.route) },
+                            onCreateProject = { name, tmpl ->
+                                scope.launch {
+                                    projectManager.createProject(name, tmpl)
+                                    projects = projectManager.listProjects()
+                                }
+                            },
+                            onDeleteProject = { id ->
+                                scope.launch {
+                                    projectManager.deleteProject(id)
+                                    projects = projectManager.listProjects()
+                                }
+                            }
+                        )
+                    }
+                    composable(Screen.Benchmark.route) {
+                        BenchmarkScreen(
+                            activeModelName = activeModelName ?: "NONE LOADED",
+                            onRunBenchmark = { mode ->
+                                scope.launch {
+                                    isBenchmarkRunning = true
+                                    lastBenchmark = benchmarkEngine.runBenchmark(mode, activeModelName ?: "local.gguf")
+                                    isBenchmarkRunning = false
+                                }
+                            },
+                            isRunning = isBenchmarkRunning,
+                            lastResult = lastBenchmark
+                        )
+                    }
                 }
             }
         }
-    ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = Screen.Home.route,
-            modifier = Modifier
-                .fillMaxSize()
-                .background(PyBackground)
-                .padding(innerPadding)
-        ) {
-            composable(Screen.Home.route) {
-                HomeScreen(onNavigate = { navController.navigate(it) })
-            }
-            composable(Screen.Learn.route) {
-                PlaceholderScreen(title = "Python Curriculum", subtitle = "15 levels of offline interactive learning.")
-            }
-            composable(Screen.Tasks.route) {
-                PlaceholderScreen(title = "Coding Challenges", subtitle = "Hands-on coding exercises with instant verification.")
-            }
-            composable(Screen.IDE.route) {
-                PlaceholderScreen(title = "Mobile IDE & Terminal", subtitle = "Offline Python workspace with syntax highlighting.")
-            }
-            composable(Screen.AI.route) {
-                PlaceholderScreen(title = "AI Tutor & Chat", subtitle = "On-device private mentor powered by local LLM.")
-            }
-            composable(Screen.Models.route) {
-                PlaceholderScreen(title = "Local Models Catalog", subtitle = "Download and manage GGUF models for your device.")
-            }
-            composable(Screen.DeviceProfile.route) {
-                PlaceholderScreen(title = "Hardware Profiler", subtitle = "Inspect SoC, RAM, Vulkan, and thermal status.")
-            }
-            composable(Screen.Settings.route) {
-                PlaceholderScreen(title = "Settings & Privacy", subtitle = "100% offline configuration.")
-            }
-        }
     }
 }
 
-@Composable
-fun HomeScreen(onNavigate: (String) -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp)
-    ) {
-        Text(
-            text = "PyMentor AI",
-            style = PyTypography.displayLarge,
-            color = PyTextPrimary
-        )
-        Text(
-            text = "Offline Python IDE & AI Tutor",
-            style = PyTypography.bodyMedium,
-            color = PyTextSecondary
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-        // Placeholder preview cards
-        com.pymentor.ai.ui.components.PyCard(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = "Welcome to PyMentor",
-                style = PyTypography.titleMedium,
-                color = PyTextPrimary
+private fun defaultOfflineCurriculum(): List<CurriculumLevel> = listOf(
+    CurriculumLevel(
+        level = 1,
+        title = "Introduction to Python",
+        topic = "basics",
+        description = "Learn print(), comments, and running your first Python script.",
+        lessons = listOf(
+            Lesson(
+                id = "lesson-1-1",
+                title = "Hello, Python!",
+                content = "Display output using print(). Comments start with # and are ignored by Python.",
+                codeExample = "print('Hello, PyMentor!')\n# Local execution"
             )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Local LLM inference, Python runtime, and curriculum ready without cloud dependency.",
-                style = PyTypography.bodyMedium
+        ),
+        tasks = listOf(
+            TaskChallenge(
+                id = "TASK 001",
+                title = "Your First Output",
+                topic = "basics",
+                difficulty = "Easy",
+                instructions = "Write a Python program that prints exactly `Hello, PyMentor!`.",
+                starterCode = "# Print Hello, PyMentor! below\n",
+                expectedOutput = "Hello, PyMentor!",
+                hints = listOf("Use print('Hello, PyMentor!')"),
+                xp = 10
             )
-        }
-    }
-}
+        )
+    ),
+    CurriculumLevel(
+        level = 2,
+        title = "Variables & Types",
+        topic = "variables",
+        description = "Store numbers, strings, and booleans in variables."
+    ),
+    CurriculumLevel(
+        level = 3,
+        title = "Operators & Expressions",
+        topic = "operators",
+        description = "Arithmetic, comparison, and logical operators."
+    ),
+    CurriculumLevel(
+        level = 4,
+        title = "Conditional Statements",
+        topic = "conditions",
+        description = "Control program flow using if, elif, and else."
+    ),
+    CurriculumLevel(
+        level = 5,
+        title = "Loops & Iteration",
+        topic = "loops",
+        description = "Repeat operations with for loops, while loops, and range()."
+    )
+)
 
-@Composable
-fun PlaceholderScreen(title: String, subtitle: String) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp)
-    ) {
-        Text(text = title, style = PyTypography.headlineMedium, color = PyTextPrimary)
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(text = subtitle, style = PyTypography.bodyMedium, color = PyTextSecondary)
-    }
-}
+private fun sampleCatalogModels(): List<ModelInfo> = listOf(
+    ModelInfo(
+        id = "qwen2.5-coder-0.5b-q4",
+        name = "Qwen 2.5 Coder 0.5B",
+        family = "qwen2.5-coder",
+        publisher = "Qwen",
+        description = "Ultra-lightweight Python coding model for fast local responses.",
+        parameters = "0.5B",
+        quantization = "Q4_K_M",
+        format = "GGUF",
+        size_bytes = 395_000_000L,
+        estimated_ram_bytes = 700_000_000L,
+        minimum_ram_bytes = 2_500_000_000L,
+        recommended_ram_bytes = 3_500_000_000L,
+        default_context_length = 2048,
+        max_context_length = 8192,
+        coding_capability_score = 7,
+        speed_expectation = "25-45 tps",
+        supported_backends = listOf("cpu_neon", "vulkan"),
+        capabilities = listOf("python", "syntax_help"),
+        license = "Apache-2.0",
+        download_url = "https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf",
+        sha256 = ""
+    ),
+    ModelInfo(
+        id = "qwen2.5-coder-1.5b-q4",
+        name = "Qwen 2.5 Coder 1.5B",
+        family = "qwen2.5-coder",
+        publisher = "Qwen",
+        description = "Balanced mobile Python tutor for debugging, explanations, and code generation.",
+        parameters = "1.5B",
+        quantization = "Q4_K_M",
+        format = "GGUF",
+        size_bytes = 986_000_000L,
+        estimated_ram_bytes = 1_600_000_000L,
+        minimum_ram_bytes = 4_500_000_000L,
+        recommended_ram_bytes = 6_000_000_000L,
+        default_context_length = 4096,
+        max_context_length = 16384,
+        coding_capability_score = 9,
+        speed_expectation = "14-24 tps",
+        supported_backends = listOf("cpu_neon", "vulkan"),
+        capabilities = listOf("python", "debugging", "unit_tests"),
+        license = "Apache-2.0",
+        download_url = "https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf",
+        sha256 = ""
+    )
+)

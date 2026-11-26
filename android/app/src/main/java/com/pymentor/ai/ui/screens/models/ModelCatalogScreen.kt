@@ -10,14 +10,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pymentor.ai.core.common.Formatters
 import com.pymentor.ai.core.model.CompatibilityStatus
 import com.pymentor.ai.core.model.ModelRecommendation
-import com.pymentor.ai.ui.components.PyBadge
-import com.pymentor.ai.ui.components.PyButton
-import com.pymentor.ai.ui.components.PyCard
+import com.pymentor.ai.ui.components.*
 import com.pymentor.ai.ui.theme.*
 
 @Composable
@@ -33,21 +32,19 @@ fun ModelCatalogScreen(
             .padding(16.dp)
     ) {
         Text(
-            text = "Local Model Catalog",
+            text = "LOCAL MODEL CATALOG",
             style = PyTypography.headlineMedium,
             color = PyTextPrimary
         )
         Text(
-            text = "AI models tailored to your phone's memory & compute headroom",
-            style = PyTypography.bodyMedium,
+            text = "HARDWARE-VERIFIED OFFLINE MODELS",
+            style = PyTypography.labelSmall,
             color = PyTextSecondary
         )
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(recommendations, key = { it.model.id }) { rec ->
                 ModelRecommendationCard(
                     recommendation = rec,
@@ -64,66 +61,59 @@ fun ModelRecommendationCard(
     onDownloadClick: () -> Unit
 ) {
     val model = recommendation.model
+    val isRecommended = recommendation.status == CompatibilityStatus.RECOMMENDED
     val statusColor = when (recommendation.status) {
-        CompatibilityStatus.RECOMMENDED -> PyAccentGreen
-        CompatibilityStatus.COMPATIBLE -> PyAccentBlue
-        CompatibilityStatus.EXPERIMENTAL -> PyAccentAmber
-        CompatibilityStatus.NOT_RECOMMENDED -> PyAccentRed
+        CompatibilityStatus.RECOMMENDED -> PySignalOrange
+        CompatibilityStatus.COMPATIBLE -> PyStatusSuccess
+        CompatibilityStatus.EXPERIMENTAL -> PyStatusWarning
+        CompatibilityStatus.NOT_RECOMMENDED -> PyStatusError
         CompatibilityStatus.UNSUPPORTED -> PyTextMuted
     }
 
     val isActionable = recommendation.status != CompatibilityStatus.UNSUPPORTED &&
             recommendation.status != CompatibilityStatus.NOT_RECOMMENDED
 
-    PyCard(
+    InstrumentCard(
         modifier = Modifier.fillMaxWidth(),
-        borderColor = if (recommendation.status == CompatibilityStatus.RECOMMENDED) PyAccentGreen.copy(alpha = 0.5f) else PyBorderSubtle
+        sectionTitle = "${model.parameters} · ${model.quantization} · ${Formatters.formatBytes(model.size_bytes)}",
+        statusDotColor = statusColor,
+        borderColor = if (isRecommended) PySignalOrange.copy(alpha = 0.6f) else PySurfaceBorder
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = model.name,
-                    style = PyTypography.titleMedium,
-                    color = PyTextPrimary
-                )
-                Text(
-                    text = "${model.parameters} · ${model.quantization} · ${Formatters.formatBytes(model.size_bytes)}",
-                    style = PyTypography.labelSmall,
-                    color = PyTextSecondary
-                )
-            }
+            Text(
+                text = model.name.uppercase(),
+                style = PyTypography.titleMedium,
+                color = PyTextPrimary,
+                modifier = Modifier.weight(1f)
+            )
             PyBadge(
-                text = recommendation.status.label.uppercase(),
+                text = recommendation.status.label,
                 color = statusColor
             )
         }
 
         Spacer(modifier = Modifier.height(8.dp))
-
         Text(
             text = model.description,
             style = PyTypography.bodyMedium,
-            color = PyTextSecondary,
-            fontSize = 13.sp
+            color = PyTextSecondary
         )
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Reason pill
         if (recommendation.reason.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = recommendation.reason,
                 style = PyTypography.labelSmall,
-                color = if (recommendation.status == CompatibilityStatus.RECOMMENDED) PyAccentGreen else PyTextSecondary
+                color = if (isRecommended) PySignalOrange else PyTextSecondary
             )
-            Spacer(modifier = Modifier.height(12.dp))
         }
 
-        // Specs row
+        Spacer(modifier = Modifier.height(12.dp))
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -131,14 +121,16 @@ fun ModelRecommendationCard(
         ) {
             Column {
                 Text(
-                    text = "Speed: ${recommendation.estimatedSpeed}",
-                    style = PyTypography.labelSmall,
+                    text = "REQ RAM: ${Formatters.formatBytes(model.minimum_ram_bytes)}",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
                     color = PyTextSecondary
                 )
                 Text(
-                    text = "Coding Score: ${model.coding_capability_score}/10",
-                    style = PyTypography.labelSmall,
-                    color = PyAccentPurple
+                    text = "EST: ${recommendation.estimatedSpeed}",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    color = PySoftAmber
                 )
             }
 
@@ -147,7 +139,7 @@ fun ModelRecommendationCard(
                 onClick = onDownloadClick,
                 icon = Icons.Default.Download,
                 enabled = isActionable,
-                isPrimary = recommendation.status == CompatibilityStatus.RECOMMENDED
+                isPrimary = isRecommended
             )
         }
     }

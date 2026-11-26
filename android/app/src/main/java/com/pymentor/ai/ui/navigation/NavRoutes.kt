@@ -5,16 +5,18 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.ui.graphics.vector.ImageVector
 
 sealed class Screen(val route: String, val title: String, val icon: ImageVector) {
-    object Home : Screen("home", "Home", Icons.Default.Home)
-    object Learn : Screen("learn", "Learn", Icons.Default.School)
-    object Tasks : Screen("tasks", "Tasks", Icons.Default.Code)
-    object IDE : Screen("ide", "IDE", Icons.Default.Terminal)
-    object AI : Screen("ai", "AI Tutor", Icons.Default.Psychology)
-    
+    object Home : Screen("home", "HOME", Icons.Default.Home)
+    object Learn : Screen("learn", "LEARN", Icons.Default.School)
+    object Tasks : Screen("tasks", "TASKS", Icons.Default.CheckCircle)
+    object IDE : Screen("ide", "CODE", Icons.Default.Code)
+    object AI : Screen("ai", "AI", Icons.Default.Psychology)
+
     // Sub-screens
-    object Models : Screen("models", "Models", Icons.Default.Download)
-    object DeviceProfile : Screen("device_profile", "Device", Icons.Default.Memory)
-    object Settings : Screen("settings", "Settings", Icons.Default.Settings)
+    object Models : Screen("models", "MODELS", Icons.Default.Download)
+    object DeviceProfile : Screen("device_profile", "DEVICE", Icons.Default.Memory)
+    object Projects : Screen("projects", "PROJECTS", Icons.Default.Folder)
+    object Benchmark : Screen("benchmark", "BENCHMARK", Icons.Default.Speed)
+    object Settings : Screen("settings", "SETTINGS", Icons.Default.Settings)
 }
 
 val BottomNavItems = listOf(

@@ -13,13 +13,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.pymentor.ai.core.common.Formatters
 import com.pymentor.ai.core.database.LocalModelEntity
-import com.pymentor.ai.core.database.LocalModelStatus
 import com.pymentor.ai.modelmanager.DownloadProgress
 import com.pymentor.ai.modelmanager.DownloadStatus
-import com.pymentor.ai.ui.components.PyBadge
-import com.pymentor.ai.ui.components.PyButton
-import com.pymentor.ai.ui.components.PyCard
-import com.pymentor.ai.ui.components.PyProgressBar
+import com.pymentor.ai.ui.components.*
 import com.pymentor.ai.ui.theme.*
 
 @Composable
@@ -46,13 +42,13 @@ fun ModelManagerScreen(
         ) {
             Column {
                 Text(
-                    text = "Manage Models",
+                    text = "MODEL MANAGER",
                     style = PyTypography.headlineMedium,
                     color = PyTextPrimary
                 )
                 Text(
-                    text = "Local storage & active inference engine",
-                    style = PyTypography.bodyMedium,
+                    text = "LOCAL STORAGE & ACTIVE ENGINE",
+                    style = PyTypography.labelSmall,
                     color = PyTextSecondary
                 )
             }
@@ -66,15 +62,13 @@ fun ModelManagerScreen(
         Spacer(modifier = Modifier.height(16.dp))
 
         if (installedModels.isEmpty() && activeDownloads.isEmpty()) {
-            PyCard(modifier = Modifier.fillMaxWidth()) {
+            InstrumentCard(
+                modifier = Modifier.fillMaxWidth(),
+                sectionTitle = "NO MODELS INSTALLED",
+                statusDotColor = PyTextMuted
+            ) {
                 Text(
-                    text = "No models installed yet",
-                    style = PyTypography.titleMedium,
-                    color = PyTextPrimary
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Visit the model catalog to download an AI model optimized for your device.",
+                    text = "Browse the hardware-aware catalog to download an offline GGUF model.",
                     style = PyTypography.bodyMedium,
                     color = PyTextSecondary
                 )
@@ -87,7 +81,6 @@ fun ModelManagerScreen(
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                // Active downloads section
                 items(activeDownloads.values.toList(), key = { it.modelId }) { download ->
                     DownloadProgressCard(
                         download = download,
@@ -96,7 +89,6 @@ fun ModelManagerScreen(
                     )
                 }
 
-                // Installed models
                 items(installedModels, key = { it.id }) { model ->
                     InstalledModelCard(
                         model = model,
@@ -115,22 +107,18 @@ fun DownloadProgressCard(
     onPause: () -> Unit,
     onResume: () -> Unit
 ) {
-    PyCard(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = download.modelId,
-                style = PyTypography.titleMedium,
-                color = PyTextPrimary
-            )
-            PyBadge(
-                text = download.status.name,
-                color = if (download.status == DownloadStatus.DOWNLOADING) PyAccentGreen else PyAccentAmber
-            )
-        }
+    val isDownloading = download.status == DownloadStatus.DOWNLOADING
+    InstrumentCard(
+        modifier = Modifier.fillMaxWidth(),
+        sectionTitle = "DOWNLOAD · ${download.status.name}",
+        statusDotColor = if (isDownloading) PySignalOrange else PySoftAmber,
+        isStatusPulsing = isDownloading
+    ) {
+        Text(
+            text = download.modelId.uppercase(),
+            style = PyTypography.titleMedium,
+            color = PyTextPrimary
+        )
 
         Spacer(modifier = Modifier.height(8.dp))
         PyProgressBar(progress = download.progressFraction)
@@ -148,7 +136,7 @@ fun DownloadProgressCard(
             Text(
                 text = Formatters.formatSpeed(download.speedBytesPerSec),
                 style = PyTypography.labelSmall,
-                color = PyAccentBlue
+                color = PySignalOrange
             )
         }
 
@@ -158,13 +146,13 @@ fun DownloadProgressCard(
             Text(
                 text = errorMsg,
                 style = PyTypography.labelSmall,
-                color = PyAccentRed
+                color = PyStatusError
             )
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-            if (download.status == DownloadStatus.DOWNLOADING) {
+            if (isDownloading) {
                 PyButton(text = "Pause", onClick = onPause, isPrimary = false)
             } else if (download.status == DownloadStatus.PAUSED) {
                 PyButton(text = "Resume", onClick = onResume, isPrimary = true)
@@ -179,9 +167,11 @@ fun InstalledModelCard(
     onSetActive: () -> Unit,
     onDelete: () -> Unit
 ) {
-    PyCard(
+    InstrumentCard(
         modifier = Modifier.fillMaxWidth(),
-        borderColor = if (model.isActive) PyAccentGreen.copy(alpha = 0.6f) else PyBorderSubtle
+        sectionTitle = if (model.isActive) "DOWNLOADED · ACTIVE" else "DOWNLOADED",
+        statusDotColor = if (model.isActive) PySignalOrange else PyStatusSuccess,
+        borderColor = if (model.isActive) PySignalOrange.copy(alpha = 0.6f) else PySurfaceBorder
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -190,7 +180,7 @@ fun InstalledModelCard(
         ) {
             Column {
                 Text(
-                    text = model.name,
+                    text = model.name.uppercase(),
                     style = PyTypography.titleMedium,
                     color = PyTextPrimary
                 )
@@ -201,7 +191,7 @@ fun InstalledModelCard(
                 )
             }
             if (model.isActive) {
-                PyBadge(text = "ACTIVE", color = PyAccentGreen)
+                PyBadge(text = "ACTIVE", color = PySignalOrange)
             }
         }
 

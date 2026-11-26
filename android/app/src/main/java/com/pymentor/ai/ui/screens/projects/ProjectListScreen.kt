@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -17,9 +16,7 @@ import androidx.compose.ui.unit.sp
 import com.pymentor.ai.core.common.Formatters
 import com.pymentor.ai.feature.projects.ProjectItem
 import com.pymentor.ai.feature.projects.ProjectTemplate
-import com.pymentor.ai.ui.components.PyBadge
-import com.pymentor.ai.ui.components.PyButton
-import com.pymentor.ai.ui.components.PyCard
+import com.pymentor.ai.ui.components.*
 import com.pymentor.ai.ui.theme.*
 
 @Composable
@@ -46,18 +43,18 @@ fun ProjectListScreen(
         ) {
             Column {
                 Text(
-                    text = "My Projects",
+                    text = "LOCAL PROJECTS",
                     style = PyTypography.headlineMedium,
                     color = PyTextPrimary
                 )
                 Text(
-                    text = "Local offline Python workspaces",
-                    style = PyTypography.bodyMedium,
+                    text = "SANDBOXED PYTHON WORKSPACES",
+                    style = PyTypography.labelSmall,
                     color = PyTextSecondary
                 )
             }
             PyButton(
-                text = "New Project",
+                text = "New",
                 onClick = { showNewProjectDialog = true },
                 icon = Icons.Default.Add
             )
@@ -66,15 +63,13 @@ fun ProjectListScreen(
         Spacer(modifier = Modifier.height(16.dp))
 
         if (projects.isEmpty()) {
-            PyCard(modifier = Modifier.fillMaxWidth()) {
+            InstrumentCard(
+                modifier = Modifier.fillMaxWidth(),
+                sectionTitle = "NO PROJECTS",
+                statusDotColor = PyTextMuted
+            ) {
                 Text(
-                    text = "No projects created yet",
-                    style = PyTypography.titleMedium,
-                    color = PyTextPrimary
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Start by creating a new Python project from scratch or using one of the templates.",
+                    text = "Create a local Python project from scratch or choose a starter template.",
                     style = PyTypography.bodyMedium,
                     color = PyTextSecondary
                 )
@@ -86,7 +81,7 @@ fun ProjectListScreen(
                 )
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(projects, key = { it.metadata.id }) { item ->
                     ProjectCard(
                         item = item,
@@ -97,7 +92,6 @@ fun ProjectListScreen(
             }
         }
 
-        // New Project Dialog
         if (showNewProjectDialog) {
             NewProjectModal(
                 onDismiss = { showNewProjectDialog = false },
@@ -108,12 +102,12 @@ fun ProjectListScreen(
             )
         }
 
-        // Delete Confirmation Dialog
         if (projectToDelete != null) {
             AlertDialog(
+                containerColor = PyCardBackground,
                 onDismissRequest = { projectToDelete = null },
-                title = { Text("Delete Project?") },
-                text = { Text("Are you sure you want to delete '${projectToDelete?.metadata?.name}'? This action cannot be undone.") },
+                title = { Text("DELETE PROJECT?", style = PyTypography.headlineMedium) },
+                text = { Text("Delete '${projectToDelete?.metadata?.name}'? This cannot be undone.", style = PyTypography.bodyMedium) },
                 confirmButton = {
                     PyButton(
                         text = "Delete",
@@ -138,8 +132,10 @@ fun ProjectCard(
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
-    PyCard(
+    InstrumentCard(
         modifier = Modifier.fillMaxWidth(),
+        sectionTitle = item.metadata.template.displayName.uppercase(),
+        statusDotColor = PySignalOrange,
         onClick = onClick
     ) {
         Row(
@@ -149,13 +145,13 @@ fun ProjectCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = item.metadata.name,
+                    text = item.metadata.name.uppercase(),
                     style = PyTypography.titleMedium,
                     color = PyTextPrimary
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "${item.fileCount} files · ${Formatters.formatBytes(item.totalSizeBytes)}",
+                    text = "${item.fileCount} FILES · ${Formatters.formatBytes(item.totalSizeBytes)}",
                     style = PyTypography.labelSmall,
                     color = PyTextSecondary
                 )
@@ -176,19 +172,20 @@ fun NewProjectModal(
     var selectedTemplate by remember { mutableStateOf(ProjectTemplate.HELLO_WORLD) }
 
     AlertDialog(
+        containerColor = PyCardBackground,
         onDismissRequest = onDismiss,
-        title = { Text("Create New Project") },
+        title = { Text("NEW PROJECT", style = PyTypography.headlineMedium) },
         text = {
             Column {
                 OutlinedTextField(
                     value = projectName,
                     onValueChange = { projectName = it },
-                    label = { Text("Project Name") },
+                    label = { Text("PROJECT NAME") },
                     placeholder = { Text("e.g. My Calculator") },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(12.dp))
-                Text(text = "Choose Starter Template:", style = PyTypography.labelSmall, color = PyTextSecondary)
+                Text(text = "TEMPLATE:", style = PyTypography.labelSmall, color = PyTextSecondary)
                 Spacer(modifier = Modifier.height(6.dp))
 
                 ProjectTemplate.values().take(4).forEach { tmpl ->
@@ -201,7 +198,8 @@ fun NewProjectModal(
                     ) {
                         RadioButton(
                             selected = selectedTemplate == tmpl,
-                            onClick = { selectedTemplate = tmpl }
+                            onClick = { selectedTemplate = tmpl },
+                            colors = RadioButtonDefaults.colors(selectedColor = PySignalOrange)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {

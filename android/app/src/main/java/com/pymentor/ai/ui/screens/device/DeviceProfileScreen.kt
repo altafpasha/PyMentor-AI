@@ -11,13 +11,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.pymentor.ai.core.common.Formatters
 import com.pymentor.ai.core.model.DeviceProfile
 import com.pymentor.ai.core.model.PerformanceTier
-import com.pymentor.ai.ui.components.PyBadge
-import com.pymentor.ai.ui.components.PyCard
-import com.pymentor.ai.ui.components.PyProgressBar
+import com.pymentor.ai.ui.components.*
 import com.pymentor.ai.ui.theme.*
 
 @Composable
@@ -25,14 +25,25 @@ fun DeviceProfileScreen(
     profile: DeviceProfile,
     onBackClick: (() -> Unit)? = null
 ) {
+    val tierColor = when (profile.performanceTier) {
+        PerformanceTier.ENTHUSIAST -> PySignalOrange
+        PerformanceTier.HIGH -> PyStatusSuccess
+        PerformanceTier.MEDIUM -> PySoftAmber
+        PerformanceTier.LOW -> PyStatusWarning
+        PerformanceTier.ENTRY -> PyTextMuted
+    }
+
+    val usedRam = (profile.totalRamBytes - profile.availableRamBytes).coerceAtLeast(0)
+    val ramProgress = if (profile.totalRamBytes > 0) usedRam.toFloat() / profile.totalRamBytes.toFloat() else 0f
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(PyBackground)
             .padding(16.dp)
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -40,130 +51,85 @@ fun DeviceProfileScreen(
         ) {
             Column {
                 Text(
-                    text = "Hardware Profiler",
+                    text = "HARDWARE PROFILER",
                     style = PyTypography.headlineMedium,
                     color = PyTextPrimary
                 )
                 Text(
-                    text = "Local device diagnostic & AI suitability",
-                    style = PyTypography.bodyMedium,
+                    text = "${profile.deviceManufacturer.uppercase()} ${profile.deviceModel.uppercase()}",
+                    style = PyTypography.labelSmall,
                     color = PyTextSecondary
                 )
             }
-            val tierColor = when (profile.performanceTier) {
-                PerformanceTier.ENTHUSIAST -> PyAccentPurple
-                PerformanceTier.HIGH -> PyAccentGreen
-                PerformanceTier.MEDIUM -> PyAccentBlue
-                PerformanceTier.LOW -> PyAccentAmber
-                PerformanceTier.ENTRY -> PyTextMuted
-            }
             PyBadge(
-                text = profile.performanceTier.label.uppercase(),
+                text = "TIER: ${profile.performanceTier.label}",
                 color = tierColor
             )
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Device Explanation Banner
-        PyCard(modifier = Modifier.fillMaxWidth(), borderColor = PyAccentBlue.copy(alpha = 0.3f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Speed, contentDescription = null, tint = PyAccentBlue)
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = "Tier: ${profile.performanceTier.label}",
-                    style = PyTypography.titleMedium,
-                    color = PyTextPrimary
-                )
-            }
-            Spacer(modifier = Modifier.height(6.dp))
+        InstrumentCard(
+            sectionNumber = "01",
+            sectionTitle = "CLASSIFICATION",
+            statusDotColor = tierColor
+        ) {
             Text(
                 text = profile.tierExplanation,
                 style = PyTypography.bodyMedium,
-                color = PyTextSecondary
+                color = PyTextPrimary
             )
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Memory (RAM) Analysis
-        val usedRam = (profile.totalRamBytes - profile.availableRamBytes).coerceAtLeast(0)
-        val ramProgress = if (profile.totalRamBytes > 0) usedRam.toFloat() / profile.totalRamBytes.toFloat() else 0f
-        PyCard(modifier = Modifier.fillMaxWidth()) {
-            InfoRow(
-                icon = Icons.Default.Memory,
-                label = "Total RAM",
-                value = Formatters.formatBytes(profile.totalRamBytes)
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            PyProgressBar(progress = ramProgress)
-            Spacer(modifier = Modifier.height(6.dp))
+        InstrumentCard(
+            sectionNumber = "02",
+            sectionTitle = "MEMORY TELEMETRY",
+            statusDotColor = PySignalOrange
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Available: ${Formatters.formatBytes(profile.availableRamBytes)}",
-                    style = PyTypography.labelSmall,
-                    color = PyTextSecondary
+                DotRing(
+                    progress = ramProgress,
+                    centerValue = "${(ramProgress * 100).toInt()}%",
+                    centerLabel = "RAM USED"
                 )
-                Text(
-                    text = "Safe Model Headroom: ${Formatters.formatBytes(profile.safeModelMemoryHeadroomBytes)}",
-                    style = PyTypography.labelSmall,
-                    color = PyAccentGreen
-                )
+                Spacer(modifier = Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    InfoRow(Icons.Default.Memory, "TOTAL RAM", Formatters.formatBytes(profile.totalRamBytes))
+                    InfoRow(Icons.Default.CheckCircle, "AVAILABLE", Formatters.formatBytes(profile.availableRamBytes))
+                    InfoRow(Icons.Default.Shield, "SAFE HEADROOM", Formatters.formatBytes(profile.safeModelMemoryHeadroomBytes))
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // CPU & Architecture
-        PyCard(modifier = Modifier.fillMaxWidth()) {
-            InfoRow(
-                icon = Icons.Default.DeveloperBoard,
-                label = "CPU Cores",
-                value = "${profile.cpuCores} Cores (${profile.cpuArchitecture})"
-            )
-            Divider(modifier = Modifier.padding(vertical = 8.dp), color = PyBorderSubtle)
-            InfoRow(
-                icon = Icons.Default.Bolt,
-                label = "ARM64 / NEON SIMD",
-                value = if (profile.isNeonSupported) "Supported (Accelerated)" else "Unavailable"
-            )
+        InstrumentCard(
+            sectionNumber = "03",
+            sectionTitle = "COMPUTE & SILICON",
+            statusDotColor = if (profile.isNeonSupported) PyStatusSuccess else PyTextMuted
+        ) {
+            InfoRow(Icons.Default.DeveloperBoard, "CPU CORES", "${profile.cpuCores} CORES (${profile.cpuArchitecture})")
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = PySurfaceBorderSubtle)
+            InfoRow(Icons.Default.Bolt, "ARM64 / NEON", if (profile.isNeonSupported) "ACCELERATED" else "UNAVAILABLE")
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = PySurfaceBorderSubtle)
+            InfoRow(Icons.Default.VideogameAsset, "GPU", profile.gpuName)
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = PySurfaceBorderSubtle)
+            InfoRow(Icons.Default.Layers, "VULKAN API", if (profile.isVulkanSupported) "SUPPORTED (${profile.vulkanVersion})" else "CPU FALLBACK")
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // GPU & Vulkan
-        PyCard(modifier = Modifier.fillMaxWidth()) {
-            InfoRow(
-                icon = Icons.Default.VideogameAsset,
-                label = "Graphics / GPU",
-                value = profile.gpuName
-            )
-            Divider(modifier = Modifier.padding(vertical = 8.dp), color = PyBorderSubtle)
-            InfoRow(
-                icon = Icons.Default.CheckCircle,
-                label = "Vulkan API",
-                value = if (profile.isVulkanSupported) "Supported (${profile.vulkanVersion})" else "Disabled (CPU Fallback)"
-            )
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Storage & Thermals
-        PyCard(modifier = Modifier.fillMaxWidth()) {
-            InfoRow(
-                icon = Icons.Default.Storage,
-                label = "Available Storage",
-                value = "${Formatters.formatBytes(profile.availableStorageBytes)} free"
-            )
-            Divider(modifier = Modifier.padding(vertical = 8.dp), color = PyBorderSubtle)
-            InfoRow(
-                icon = Icons.Default.Thermostat,
-                label = "Thermal Status",
-                value = profile.thermalState.label
-            )
+        InstrumentCard(
+            sectionNumber = "04",
+            sectionTitle = "STORAGE & THERMALS",
+            statusDotColor = PyStatusInfo
+        ) {
+            val storageUsedFrac = if (profile.totalStorageBytes > 0) {
+                ((profile.totalStorageBytes - profile.availableStorageBytes).toFloat() / profile.totalStorageBytes.toFloat()).coerceIn(0f, 1f)
+            } else 0f
+            DotGrid(fillFraction = storageUsedFrac, columns = 12, rows = 2)
+            Spacer(modifier = Modifier.height(10.dp))
+            InfoRow(Icons.Default.Storage, "FREE STORAGE", Formatters.formatBytes(profile.availableStorageBytes))
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = PySurfaceBorderSubtle)
+            InfoRow(Icons.Default.Thermostat, "THERMAL STATE", profile.thermalState.label.uppercase())
         }
     }
 }
@@ -180,10 +146,20 @@ private fun InfoRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, contentDescription = null, tint = PyTextSecondary, modifier = Modifier.size(18.dp))
+            Icon(icon, contentDescription = null, tint = PyTextMuted, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(8.dp))
-            Text(text = label, style = PyTypography.bodyMedium, color = PyTextSecondary)
+            Text(
+                text = label,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                color = PyTextSecondary
+            )
         }
-        Text(text = value, style = PyTypography.titleMedium, color = PyTextPrimary)
+        Text(
+            text = value,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            color = PyTextPrimary
+        )
     }
 }
