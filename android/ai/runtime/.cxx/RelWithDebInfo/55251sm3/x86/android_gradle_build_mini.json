@@ -1,0 +1,27 @@
+{
+  "buildFiles": [
+    "/Users/Apple/Developer/Android/PyMentor/android/native/bridge/CMakeLists.txt"
+  ],
+  "cleanCommandsComponents": [
+    [
+      "/Users/Apple/Library/Android/sdk/cmake/3.22.1/bin/ninja",
+      "-C",
+      "/Users/Apple/Developer/Android/PyMentor/android/ai/runtime/.cxx/RelWithDebInfo/55251sm3/x86",
+      "clean"
+    ]
+  ],
+  "buildTargetsCommandComponents": [
+    "/Users/Apple/Library/Android/sdk/cmake/3.22.1/bin/ninja",
+    "-C",
+    "/Users/Apple/Developer/Android/PyMentor/android/ai/runtime/.cxx/RelWithDebInfo/55251sm3/x86",
+    "{LIST_OF_TARGETS_TO_BUILD}"
+  ],
+  "libraries": {
+    "mobilellm_bridge::@6890427a1f51a3e7e1df": {
+      "artifactName": "mobilellm_bridge",
+      "abi": "x86",
+      "output": "/Users/Apple/Developer/Android/PyMentor/android/ai/runtime/build/intermediates/cxx/RelWithDebInfo/55251sm3/obj/x86/libmobilellm_bridge.so",
+      "runtimeFiles": []
+    }
+  }
+}

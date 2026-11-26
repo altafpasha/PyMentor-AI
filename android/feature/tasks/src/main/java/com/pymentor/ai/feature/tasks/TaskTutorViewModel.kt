@@ -17,6 +17,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+enum class SectionVisibility {
+    EXPANDED,
+    COLLAPSED,
+    HIDDEN
+}
+
 enum class TaskTutorPanelState {
     HIDDEN,
     EXPANDED,
@@ -38,6 +44,10 @@ enum class TaskTutorErrorKind {
 }
 
 data class TaskTutorUiState(
+    val taskCardState: SectionVisibility = SectionVisibility.EXPANDED,
+    val hintState: SectionVisibility = SectionVisibility.HIDDEN,
+    val hintRevealed: Boolean = false,
+    val hintUsageCount: Int = 0,
     val panelState: TaskTutorPanelState = TaskTutorPanelState.HIDDEN,
     val isLoading: Boolean = false,
     val responseText: String = "",
@@ -210,6 +220,63 @@ class TaskTutorViewModel(
                     errorMessage = "The local AI couldn't generate a response. Try again."
                 )
             }
+        }
+    }
+
+    fun toggleTaskCardCollapse() {
+        val current = _uiState.value
+        val next = when (current.taskCardState) {
+            SectionVisibility.EXPANDED -> SectionVisibility.COLLAPSED
+            SectionVisibility.COLLAPSED -> SectionVisibility.EXPANDED
+            SectionVisibility.HIDDEN -> SectionVisibility.EXPANDED
+        }
+        _uiState.value = current.copy(taskCardState = next)
+    }
+
+    fun hideTaskCard() {
+        _uiState.value = _uiState.value.copy(taskCardState = SectionVisibility.HIDDEN)
+    }
+
+    fun showTaskCard() {
+        _uiState.value = _uiState.value.copy(taskCardState = SectionVisibility.EXPANDED)
+    }
+
+    fun showHint() {
+        val current = _uiState.value
+        val newUsageCount = if (current.hintRevealed) current.hintUsageCount else current.hintUsageCount + 1
+        _uiState.value = current.copy(
+            hintState = SectionVisibility.EXPANDED,
+            hintRevealed = true,
+            hintUsageCount = newUsageCount
+        )
+    }
+
+    fun toggleHintCollapse() {
+        val current = _uiState.value
+        val next = when (current.hintState) {
+            SectionVisibility.EXPANDED -> SectionVisibility.COLLAPSED
+            SectionVisibility.COLLAPSED -> SectionVisibility.EXPANDED
+            SectionVisibility.HIDDEN -> SectionVisibility.EXPANDED
+        }
+        _uiState.value = current.copy(hintState = next)
+    }
+
+    fun hideHint() {
+        _uiState.value = _uiState.value.copy(hintState = SectionVisibility.HIDDEN)
+    }
+
+    fun enterEditorFocusMode() {
+        val current = _uiState.value
+        val nextTask = if (current.taskCardState == SectionVisibility.EXPANDED) SectionVisibility.COLLAPSED else current.taskCardState
+        val nextHint = if (current.hintState == SectionVisibility.EXPANDED) SectionVisibility.COLLAPSED else current.hintState
+        val nextTutor = if (current.panelState == TaskTutorPanelState.EXPANDED) TaskTutorPanelState.COLLAPSED else current.panelState
+        if (nextTask != current.taskCardState || nextHint != current.hintState || nextTutor != current.panelState) {
+            logger("Editor focused: auto-compacting expanded sections")
+            _uiState.value = current.copy(
+                taskCardState = nextTask,
+                hintState = nextHint,
+                panelState = nextTutor
+            )
         }
     }
 

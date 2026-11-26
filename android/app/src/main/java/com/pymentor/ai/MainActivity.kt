@@ -339,6 +339,13 @@ fun MainAppScaffold() {
                             },
                             onToggleTutorCollapse = { taskTutorViewModel.toggleCollapse() },
                             onCloseTutor = { taskTutorViewModel.closeCard() },
+                            onToggleTaskCollapse = { taskTutorViewModel.toggleTaskCardCollapse() },
+                            onHideTask = { taskTutorViewModel.hideTaskCard() },
+                            onShowTask = { taskTutorViewModel.showTaskCard() },
+                            onShowHint = { taskTutorViewModel.showHint() },
+                            onToggleHintCollapse = { taskTutorViewModel.toggleHintCollapse() },
+                            onHideHint = { taskTutorViewModel.hideHint() },
+                            onEditorFocused = { taskTutorViewModel.enterEditorFocusMode() },
                             onOpenModels = { navigateTo(Screen.Models.route) }
                         )
                     }

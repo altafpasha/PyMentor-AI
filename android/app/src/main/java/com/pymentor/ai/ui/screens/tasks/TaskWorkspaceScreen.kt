@@ -1,10 +1,14 @@
 package com.pymentor.ai.ui.screens.tasks
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -19,25 +23,36 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pymentor.ai.core.model.TaskChallenge
 import com.pymentor.ai.core.model.TaskEvaluationResult
+import com.pymentor.ai.feature.ide.PythonSyntaxHighlighter
+import com.pymentor.ai.feature.tasks.SectionVisibility
 import com.pymentor.ai.feature.tasks.TaskTutorErrorKind
 import com.pymentor.ai.feature.tasks.TaskTutorPanelState
 import com.pymentor.ai.feature.tasks.TaskTutorUiState
 import com.pymentor.ai.ui.components.*
 import com.pymentor.ai.ui.theme.*
+import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun TaskWorkspaceScreen(
     task: TaskChallenge,
@@ -51,186 +66,618 @@ fun TaskWorkspaceScreen(
     onAskAnotherQuestion: (String) -> Unit = {},
     onToggleTutorCollapse: () -> Unit = {},
     onCloseTutor: () -> Unit = {},
+    onToggleTaskCollapse: () -> Unit = {},
+    onHideTask: () -> Unit = {},
+    onShowTask: () -> Unit = {},
+    onShowHint: () -> Unit = {},
+    onToggleHintCollapse: () -> Unit = {},
+    onHideHint: () -> Unit = {},
+    onEditorFocused: () -> Unit = {},
     onOpenModels: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var showHint by remember { mutableStateOf(false) }
     val isPassed = evaluationResult?.isPassed == true
     val clipboard = LocalClipboardManager.current
+    val outerScrollState = rememberScrollState()
+    val editorFocusRequester = remember { FocusRequester() }
+    val editorBringIntoViewRequester = remember { BringIntoViewRequester() }
+    val coroutineScope = rememberCoroutineScope()
+
+    var codeTfv by remember(task.id) { mutableStateOf(TextFieldValue(userCode)) }
+    LaunchedEffect(userCode) {
+        if (codeTfv.text != userCode) {
+            val clampedCursor = codeTfv.selection.end.coerceIn(0, userCode.length)
+            codeTfv = TextFieldValue(userCode, TextRange(clampedCursor))
+        }
+    }
+
+    var autoPairEnabled by remember { mutableStateOf(true) }
+    var aiInputFocused by remember { mutableStateOf(false) }
+
+    val isImeVisible = WindowInsets.isImeVisible
+    var wasImeVisible by remember { mutableStateOf(isImeVisible) }
+
+    // Auto-compact expanded sections and scroll editor into view when keyboard opens for coding
+    LaunchedEffect(isImeVisible) {
+        if (isImeVisible && !wasImeVisible && !aiInputFocused) {
+            onEditorFocused()
+            editorBringIntoViewRequester.bringIntoView()
+        }
+        wasImeVisible = isImeVisible
+    }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(PyBackground)
     ) {
-        // Compact Technical Task Header Card
-        InstrumentCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            sectionNumber = task.id.uppercase(),
-            sectionTitle = "PYTHON / ${task.topic.uppercase()}",
-            statusDotColor = if (isPassed) PyStatusSuccess else PySignalOrange
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = task.title.uppercase(),
-                    style = PyTypography.titleMedium,
-                    color = PyTextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PyBadge(text = "XP: ${task.xp}", color = PySoftAmber)
-                    PyBadge(text = task.difficulty.uppercase(), color = PyStatusInfo)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "STATUS: ${if (isPassed) "COMPLETED" else "NOT COMPLETED"}",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                color = if (isPassed) PyStatusSuccess else PyTextMuted
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = task.instructions,
-                style = PyTypography.bodyMedium,
-                color = PyTextPrimary
-            )
-
-            if (task.hints.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                PyButton(
-                    text = if (showHint) "Hide Hint" else "Show Hint (${task.hints.size})",
-                    onClick = { showHint = !showHint },
-                    icon = Icons.Default.Lightbulb,
-                    isPrimary = false,
-                    modifier = Modifier.height(32.dp)
-                )
-                if (showHint) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "HINT: ${task.hints.first()}",
-                        style = PyTypography.labelSmall,
-                        color = PySoftAmber
-                    )
-                }
-            }
-        }
-
-        // Collapsible & Dismissible AI Tutor Card
-        if (tutorState.panelState != TaskTutorPanelState.HIDDEN) {
-            CollapsibleTaskTutorCard(
-                task = task,
-                evaluationResult = evaluationResult,
-                tutorState = tutorState,
-                onToggleCollapse = onToggleTutorCollapse,
-                onClose = onCloseTutor,
-                onCopy = { text -> clipboard.setText(AnnotatedString(text)) },
-                onAskAnother = onAskAnotherQuestion,
-                onRetry = onRequestHint,
-                onOpenModels = onOpenModels,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-            )
-        }
-
-        // Editor Surface
-        Box(
+        // Vertically Scrollable Task Workspace (no nested verticalScroll conflicts)
+        Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(PyBackground)
-                .border(1.dp, PySurfaceBorderSubtle)
-                .padding(10.dp)
+                .verticalScroll(outerScrollState)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            BasicTextField(
-                value = userCode,
-                onValueChange = onCodeChange,
-                textStyle = PyCodeStyle,
-                cursorBrush = SolidColor(PySignalOrange),
+            // Compact Restore Strip for any hidden sections
+            val showTaskRestore = tutorState.taskCardState == SectionVisibility.HIDDEN
+            val showHintRestore = task.hints.isNotEmpty() &&
+                tutorState.hintState == SectionVisibility.HIDDEN &&
+                tutorState.taskCardState != SectionVisibility.EXPANDED
+            val showTutorRestore = tutorState.panelState == TaskTutorPanelState.HIDDEN && tutorState.responseText.isNotBlank()
+            if (showTaskRestore || showHintRestore || showTutorRestore) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (showTaskRestore) {
+                        RestoreChip(
+                            label = "SHOW TASK",
+                            contentDesc = "Show task",
+                            onClick = onShowTask
+                        )
+                    }
+                    if (showHintRestore) {
+                        RestoreChip(
+                            label = if (tutorState.hintRevealed) "SHOW HINT" else "SHOW HINT (${task.hints.size})",
+                            contentDesc = "Show hint",
+                            onClick = onShowHint
+                        )
+                    }
+                    if (showTutorRestore) {
+                        RestoreChip(
+                            label = "ASK AI TUTOR",
+                            contentDesc = "Show AI Tutor",
+                            onClick = onRequestHint,
+                            accent = true
+                        )
+                    }
+                }
+            }
+
+            // 1. Independent Task Card (EXPANDED / COLLAPSED / HIDDEN)
+            if (tutorState.taskCardState != SectionVisibility.HIDDEN) {
+                CollapsibleTaskInfoCard(
+                    task = task,
+                    isPassed = isPassed,
+                    visibility = tutorState.taskCardState,
+                    hintState = tutorState.hintState,
+                    onToggleCollapse = onToggleTaskCollapse,
+                    onHide = onHideTask,
+                    onShowHint = onShowHint
+                )
+            }
+
+            // 2. Independent Hint Section (EXPANDED / COLLAPSED / HIDDEN)
+            if (task.hints.isNotEmpty() && tutorState.hintState != SectionVisibility.HIDDEN) {
+                CollapsibleHintCard(
+                    hintText = task.hints.first(),
+                    visibility = tutorState.hintState,
+                    usageCount = tutorState.hintUsageCount,
+                    onToggleCollapse = onToggleHintCollapse,
+                    onHide = onHideHint
+                )
+            }
+
+            // 3. Independent AI Tutor Card (EXPANDED / COLLAPSED / HIDDEN)
+            if (tutorState.panelState != TaskTutorPanelState.HIDDEN) {
+                CollapsibleTaskTutorCard(
+                    task = task,
+                    evaluationResult = evaluationResult,
+                    tutorState = tutorState,
+                    onToggleCollapse = onToggleTutorCollapse,
+                    onClose = onCloseTutor,
+                    onCopy = { text -> clipboard.setText(AnnotatedString(text)) },
+                    onAskAnother = onAskAnotherQuestion,
+                    onRetry = onRequestHint,
+                    onOpenModels = onOpenModels,
+                    onInputFocusChanged = { focused -> aiInputFocused = focused }
+                )
+            }
+
+            // 4. Primary Python Code Editor (with BringIntoView, line numbers, syntax highlighting)
+            val lines = codeTfv.text.lines()
+            val cursorPos = codeTfv.selection.start.coerceIn(0, codeTfv.text.length)
+            val cursorLine = codeTfv.text.substring(0, cursorPos).count { it == '\n' } + 1
+
+            Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-            )
+                    .fillMaxWidth()
+                    .heightIn(min = if (isImeVisible) 180.dp else 220.dp)
+                    .bringIntoViewRequester(editorBringIntoViewRequester)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(PyBackgroundSecondary)
+                    .border(1.dp, PySurfaceBorder, RoundedCornerShape(10.dp))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(PyCardElevated)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "SOLUTION.PY · LN $cursorLine",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PyTextSecondary
+                    )
+                    if (isImeVisible) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(PySignalOrange)
+                                .clickable(enabled = !isRunningTests) { onRunTests() }
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.PlayArrow,
+                                contentDescription = "Run Tests",
+                                tint = PyTextPrimary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = if (isRunningTests) "..." else "RUN",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PyTextPrimary
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = if (isImeVisible) 150.dp else 190.dp)
+                        .padding(10.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(end = 10.dp),
+                        horizontalAlignment = Alignment.End
+                    ) {
+                        lines.indices.forEach { idx ->
+                            val isCurrent = (idx + 1) == cursorLine
+                            Text(
+                                text = "${idx + 1}",
+                                color = if (isCurrent) PySignalOrange else PyTextMuted,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 12.sp,
+                                lineHeight = 19.sp
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height((lines.size.coerceAtLeast(1) * 19).dp)
+                            .background(PySurfaceBorderSubtle)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        BasicTextField(
+                            value = codeTfv,
+                            onValueChange = { next ->
+                                codeTfv = next
+                                if (next.text != userCode) {
+                                    onCodeChange(next.text)
+                                }
+                            },
+                            textStyle = PyCodeStyle.copy(color = PyTextPrimary),
+                            cursorBrush = SolidColor(PySignalOrange),
+                            visualTransformation = {
+                                TransformedText(
+                                    PythonSyntaxHighlighter.highlight(it.text),
+                                    OffsetMapping.Identity
+                                )
+                            },
+                            modifier = Modifier
+                                .widthIn(min = 500.dp)
+                                .defaultMinSize(minHeight = 160.dp)
+                                .focusRequester(editorFocusRequester)
+                                .onFocusChanged { focusState ->
+                                    if (focusState.isFocused) {
+                                        aiInputFocused = false
+                                        onEditorFocused()
+                                        coroutineScope.launch {
+                                            editorBringIntoViewRequester.bringIntoView()
+                                        }
+                                    }
+                                }
+                        )
+                    }
+                }
+            }
+
+            // 5. Verification / Test Output Card
+            if (evaluationResult != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PyCardBackground)
+                        .border(
+                            1.dp,
+                            if (evaluationResult.isPassed) PyStatusSuccess.copy(alpha = 0.6f) else PyStatusError.copy(alpha = 0.6f),
+                            RoundedCornerShape(10.dp)
+                        )
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PulsingStatusDot(
+                        color = if (evaluationResult.isPassed) PyStatusSuccess else PyStatusError,
+                        isPulsing = false,
+                        size = 7.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (evaluationResult.isPassed) "PASSED (+${evaluationResult.earnedXp} XP)" else "FAILED",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (evaluationResult.isPassed) PyStatusSuccess else PyStatusError
+                        )
+                        Text(
+                            text = evaluationResult.feedbackMessage,
+                            style = PyTypography.bodyMedium,
+                            color = PyTextPrimary
+                        )
+                    }
+                }
+            }
         }
 
+        // Compact Programming Shortcut Toolbar (always docked directly above keyboard when open)
         PySymbolKeyboardBar(
-            onSymbolClick = { sym ->
-                val addition = if (sym == "Tab") "    " else sym
-                onCodeChange(userCode + addition)
+            autoPairEnabled = autoPairEnabled,
+            onToggleAutoPair = {
+                autoPairEnabled = !autoPairEnabled
+                editorFocusRequester.requestFocus()
+            },
+            onSymbolClick = { symbol ->
+                val updated = applyTaskShortcut(codeTfv, symbol, autoPairEnabled)
+                codeTfv = updated
+                if (updated.text != userCode) {
+                    onCodeChange(updated.text)
+                }
+                editorFocusRequester.requestFocus()
             }
         )
 
-        if (evaluationResult != null) {
+        // Action Footer (hidden while keyboard is open so editor & shortcut bar have maximum viewport)
+        if (!isImeVisible) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(PyCardBackground)
-                    .border(
-                        1.dp,
-                        if (evaluationResult.isPassed) PyStatusSuccess.copy(alpha = 0.6f) else PyStatusError.copy(alpha = 0.6f)
-                    )
+                    .background(PyBackgroundSecondary)
+                    .border(1.dp, PySurfaceBorderSubtle)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PyButton(
+                    text = if (tutorState.isLoading) "Thinking..." else "Ask AI Tutor",
+                    onClick = onRequestHint,
+                    icon = Icons.Default.Psychology,
+                    enabled = !tutorState.isLoading,
+                    isPrimary = false
+                )
+                PyButton(
+                    text = if (isRunningTests) "Testing..." else "Run Tests",
+                    onClick = onRunTests,
+                    icon = Icons.Default.Check,
+                    enabled = !isRunningTests,
+                    isPrimary = true
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RestoreChip(
+    label: String,
+    contentDesc: String,
+    onClick: () -> Unit,
+    accent: Boolean = false
+) {
+    Box(
+        modifier = Modifier
+            .height(30.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(PyCardElevated)
+            .border(1.dp, if (accent) PySignalOrange else PySurfaceBorder, RoundedCornerShape(7.dp))
+            .clickable { onClick() }
+            .semantics { contentDescription = contentDesc }
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (accent) PySignalOrange else PyTextPrimary
+        )
+    }
+}
+
+@Composable
+private fun CollapsibleTaskInfoCard(
+    task: TaskChallenge,
+    isPassed: Boolean,
+    visibility: SectionVisibility,
+    hintState: SectionVisibility,
+    onToggleCollapse: () -> Unit,
+    onHide: () -> Unit,
+    onShowHint: () -> Unit
+) {
+    val isCollapsed = visibility == SectionVisibility.COLLAPSED
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(PyCardBackground)
+            .border(1.dp, PySurfaceBorder, RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onToggleCollapse() }
             ) {
                 PulsingStatusDot(
-                    color = if (evaluationResult.isPassed) PyStatusSuccess else PyStatusError,
+                    color = if (isPassed) PyStatusSuccess else PySignalOrange,
                     isPulsing = false,
-                    size = 7.dp
+                    size = 6.dp
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (evaluationResult.isPassed) "PASSED (+${evaluationResult.earnedXp} XP)" else "FAILED",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (evaluationResult.isPassed) PyStatusSuccess else PyStatusError
+                Text(
+                    text = if (isCollapsed) {
+                        "${task.id.uppercase()} · ${task.title.uppercase()}"
+                    } else {
+                        "${task.id.uppercase()} / ${task.topic.uppercase()}"
+                    },
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PyTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isCollapsed) {
+                    PyBadge(text = "${task.xp} XP", color = PySoftAmber)
+                }
+                val taskCollapseDesc = if (isCollapsed) "Expand task" else "Collapse task"
+                IconButton(
+                    onClick = onToggleCollapse,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .semantics { contentDescription = taskCollapseDesc }
+                ) {
+                    Icon(
+                        imageVector = if (isCollapsed) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
+                        contentDescription = taskCollapseDesc,
+                        tint = PyTextSecondary,
+                        modifier = Modifier.size(18.dp)
                     )
-                    Text(
-                        text = evaluationResult.feedbackMessage,
-                        style = PyTypography.bodyMedium,
-                        color = PyTextPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                }
+                IconButton(
+                    onClick = onHide,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .semantics { contentDescription = "Hide task" }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Hide task",
+                        tint = PyTextSecondary,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
         }
 
-        // Action Footer
+        AnimatedVisibility(visible = !isCollapsed) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = task.title.uppercase(),
+                        style = PyTypography.titleMedium,
+                        color = PyTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PyBadge(text = "XP: ${task.xp}", color = PySoftAmber)
+                        PyBadge(text = task.difficulty.uppercase(), color = PyStatusInfo)
+                    }
+                }
+                Text(
+                    text = "STATUS: ${if (isPassed) "COMPLETED" else "NOT COMPLETED"}",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    color = if (isPassed) PyStatusSuccess else PyTextMuted
+                )
+                Text(
+                    text = task.instructions,
+                    style = PyTypography.bodyMedium,
+                    color = PyTextPrimary
+                )
+                if (task.hints.isNotEmpty() && hintState == SectionVisibility.HIDDEN) {
+                    Row(
+                        modifier = Modifier
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(PyCardElevated)
+                            .border(1.dp, PySurfaceBorder, RoundedCornerShape(7.dp))
+                            .clickable { onShowHint() }
+                            .semantics { contentDescription = "Show hint" }
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Lightbulb,
+                            contentDescription = null,
+                            tint = PySoftAmber,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "SHOW HINT (${task.hints.size})",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PyTextPrimary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollapsibleHintCard(
+    hintText: String,
+    visibility: SectionVisibility,
+    usageCount: Int,
+    onToggleCollapse: () -> Unit,
+    onHide: () -> Unit
+) {
+    val isCollapsed = visibility == SectionVisibility.COLLAPSED
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(PyCardBackground)
+            .border(1.dp, PySoftAmber.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(PyBackgroundSecondary)
-                .border(1.dp, PySurfaceBorderSubtle)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            PyButton(
-                text = if (tutorState.isLoading) "Thinking..." else "Ask AI Tutor",
-                onClick = onRequestHint,
-                icon = Icons.Default.Psychology,
-                enabled = !tutorState.isLoading,
-                isPrimary = false
-            )
-            PyButton(
-                text = if (isRunningTests) "Testing..." else "Run Tests",
-                onClick = onRunTests,
-                icon = Icons.Default.Check,
-                enabled = !isRunningTests,
-                isPrimary = true
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onToggleCollapse() }
+            ) {
+                Icon(
+                    Icons.Default.Lightbulb,
+                    contentDescription = null,
+                    tint = PySoftAmber,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = if (usageCount > 0) "HINT 01 · REVEALED ($usageCount)" else "HINT 01 · AVAILABLE",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PySoftAmber,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val hintCollapseDesc = if (isCollapsed) "Expand hint" else "Collapse hint"
+                IconButton(
+                    onClick = onToggleCollapse,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .semantics { contentDescription = hintCollapseDesc }
+                ) {
+                    Icon(
+                        imageVector = if (isCollapsed) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
+                        contentDescription = hintCollapseDesc,
+                        tint = PyTextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onHide,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .semantics { contentDescription = "Hide hint" }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Hide hint",
+                        tint = PyTextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = !isCollapsed) {
+            Text(
+                text = hintText,
+                style = PyTypography.bodyMedium,
+                color = PySoftAmber,
+                modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
             )
         }
     }
@@ -247,6 +694,7 @@ private fun CollapsibleTaskTutorCard(
     onAskAnother: (String) -> Unit,
     onRetry: () -> Unit,
     onOpenModels: () -> Unit,
+    onInputFocusChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isCollapsed = tutorState.panelState == TaskTutorPanelState.COLLAPSED
@@ -266,12 +714,12 @@ private fun CollapsibleTaskTutorCard(
 
     Column(
         modifier = modifier
+            .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(PyCardBackground)
             .border(1.dp, PySurfaceBorder, RoundedCornerShape(10.dp))
             .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
-        // Compact Header Row (always shown when card is visible)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -340,7 +788,6 @@ private fun CollapsibleTaskTutorCard(
             }
         }
 
-        // Collapsed 1-line preview (minimal vertical space)
         if (isCollapsed && tutorState.responseText.isNotBlank()) {
             Text(
                 text = tutorState.responseText.replace("\n", " "),
@@ -356,7 +803,6 @@ private fun CollapsibleTaskTutorCard(
             )
         }
 
-        // Expanded Body
         AnimatedVisibility(visible = !isCollapsed) {
             Column(
                 modifier = Modifier
@@ -364,7 +810,6 @@ private fun CollapsibleTaskTutorCard(
                     .padding(top = 4.dp, bottom = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Task Context strip
                 val evalLabel = when (evaluationResult?.isPassed) {
                     true -> "PASSED"
                     false -> "FAILED"
@@ -381,18 +826,13 @@ private fun CollapsibleTaskTutorCard(
 
                 when {
                     tutorState.isLoading && tutorState.responseText.isBlank() -> {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Text(
+                            text = "AI TUTOR IS THINKING...",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = PySignalOrange,
                             modifier = Modifier.padding(vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = "AI TUTOR IS THINKING...",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                color = PySignalOrange
-                            )
-                        }
+                        )
                     }
 
                     tutorState.errorMessage != null -> {
@@ -425,49 +865,34 @@ private fun CollapsibleTaskTutorCard(
                     }
 
                     tutorState.responseText.isNotBlank() -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 150.dp)
-                                .verticalScroll(rememberScrollState())
-                        ) {
+                        Text(
+                            text = tutorState.responseText,
+                            style = PyTypography.bodyMedium.copy(lineHeight = 19.sp),
+                            color = PyTextPrimary
+                        )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(
-                                text = tutorState.responseText,
-                                style = PyTypography.bodyMedium.copy(lineHeight = 19.sp),
-                                color = PyTextPrimary
+                                text = "COPY",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                color = PyTextSecondary,
+                                modifier = Modifier
+                                    .clickable { onCopy(tutorState.responseText) }
+                                    .padding(vertical = 3.dp)
+                            )
+                            Text(
+                                text = "RETURN TO TASK",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PySoftAmber,
+                                modifier = Modifier
+                                    .clickable { onClose() }
+                                    .padding(vertical = 3.dp)
                             )
                         }
 
-                        // Compact actions row
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    text = "COPY",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    color = PyTextSecondary,
-                                    modifier = Modifier
-                                        .clickable { onCopy(tutorState.responseText) }
-                                        .padding(vertical = 3.dp)
-                                )
-                                Text(
-                                    text = "RETURN TO TASK",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = PySoftAmber,
-                                    modifier = Modifier
-                                        .clickable { onClose() }
-                                        .padding(vertical = 3.dp)
-                                )
-                            }
-                        }
-
-                        // Compact follow-up input
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -503,7 +928,9 @@ private fun CollapsibleTaskTutorCard(
                                             }
                                         }
                                     ),
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onFocusChanged { onInputFocusChanged(it.isFocused) }
                                 )
                             }
                             IconButton(
@@ -529,4 +956,46 @@ private fun CollapsibleTaskTutorCard(
             }
         }
     }
+}
+
+private fun applyTaskShortcut(
+    tfv: TextFieldValue,
+    symbol: String,
+    autoPairEnabled: Boolean
+): TextFieldValue {
+    val text = tfv.text
+    val start = tfv.selection.min.coerceIn(0, text.length)
+    val end = tfv.selection.max.coerceIn(0, text.length)
+
+    if (symbol == "Indent") {
+        val lineStart = text.lastIndexOf('\n', (start - 1).coerceAtLeast(0)).let { if (it == -1) 0 else it + 1 }
+        val newText = text.substring(0, lineStart) + "    " + text.substring(lineStart)
+        return TextFieldValue(newText, TextRange(start + 4, end + 4))
+    }
+    if (symbol == "Dedent") {
+        val lineStart = text.lastIndexOf('\n', (start - 1).coerceAtLeast(0)).let { if (it == -1) 0 else it + 1 }
+        var spaces = 0
+        while (spaces < 4 && lineStart + spaces < text.length && text[lineStart + spaces] == ' ') {
+            spaces++
+        }
+        if (spaces == 0) return tfv
+        val newText = text.removeRange(lineStart, lineStart + spaces)
+        return TextFieldValue(newText, TextRange((start - spaces).coerceAtLeast(lineStart), (end - spaces).coerceAtLeast(lineStart)))
+    }
+
+    val insertText = when {
+        symbol == "Tab" -> "    "
+        autoPairEnabled && symbol == "(" -> "()"
+        autoPairEnabled && symbol == "[" -> "[]"
+        autoPairEnabled && symbol == "{" -> "{}"
+        autoPairEnabled && symbol == "\"" -> "\"\""
+        autoPairEnabled && symbol == "'" -> "''"
+        else -> symbol
+    }
+    val cursorOffset = when {
+        autoPairEnabled && symbol in listOf("(", "[", "{", "\"", "'") -> start + 1
+        else -> start + insertText.length
+    }
+    val newText = text.replaceRange(start, end, insertText)
+    return TextFieldValue(newText, TextRange(cursorOffset))
 }

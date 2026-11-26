@@ -1,0 +1,38 @@
+{
+  "buildFiles": [
+    "/Users/Apple/Developer/Android/PyMentor/android/native/bridge/CMakeLists.txt"
+  ],
+  "cleanCommandsComponents": [
+    [
+      "/Users/Apple/Library/Android/sdk/cmake/3.22.1/bin/ninja",
+      "-C",
+      "/Users/Apple/Developer/Android/PyMentor/android/ai/runtime/.cxx/RelWithDebInfo/55251sm3/x86",
+      "clean"
+    ]
+  ],
+  "buildTargetsCommandComponents": [
+    "/Users/Apple/Library/Android/sdk/cmake/3.22.1/bin/ninja",
+    "-C",
+    "/Users/Apple/Developer/Android/PyMentor/android/ai/runtime/.cxx/RelWithDebInfo/55251sm3/x86",
+    "{LIST_OF_TARGETS_TO_BUILD}"
+  ],
+  "libraries": {
+    "mobilellm_bridge::@6890427a1f51a3e7e1df": {
+      "toolchain": "toolchain",
+      "abi": "x86",
+      "artifactName": "mobilellm_bridge",
+      "output": "/Users/Apple/Developer/Android/PyMentor/android/ai/runtime/build/intermediates/cxx/RelWithDebInfo/55251sm3/obj/x86/libmobilellm_bridge.so",
+      "runtimeFiles": []
+    }
+  },
+  "toolchains": {
+    "toolchain": {
+      "cCompilerExecutable": "/Users/Apple/Library/Android/sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang.lld",
+      "cppCompilerExecutable": "/Users/Apple/Library/Android/sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang++.lld"
+    }
+  },
+  "cFileExtensions": [],
+  "cppFileExtensions": [
+    "cpp"
+  ]
+}

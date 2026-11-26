@@ -196,4 +196,61 @@ class TaskTutorViewModelTest {
         assertEquals(TaskTutorDisplayState.EXPANDED, vm.uiState.value.displayState)
         assertEquals(1, engine.generateCallCount)
     }
+
+    @Test
+    fun `task card, hint, and AI tutor states are independent and hint count does not increment on reopen`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        val engine = FakeEngine()
+        val vm = TaskTutorViewModel(engine, scope, dispatcher, logger = {})
+
+        // Initial: task EXPANDED, hint HIDDEN, tutor HIDDEN
+        assertEquals(SectionVisibility.EXPANDED, vm.uiState.value.taskCardState)
+        assertEquals(SectionVisibility.HIDDEN, vm.uiState.value.hintState)
+
+        // Collapse task does not change hint or tutor
+        vm.toggleTaskCardCollapse()
+        assertEquals(SectionVisibility.COLLAPSED, vm.uiState.value.taskCardState)
+        assertEquals(SectionVisibility.HIDDEN, vm.uiState.value.hintState)
+
+        // Show hint increments usage once; hiding and reopening must NOT increment again
+        vm.showHint()
+        assertEquals(SectionVisibility.EXPANDED, vm.uiState.value.hintState)
+        assertEquals(1, vm.uiState.value.hintUsageCount)
+        vm.hideHint()
+        assertEquals(SectionVisibility.HIDDEN, vm.uiState.value.hintState)
+        vm.showHint()
+        assertEquals(SectionVisibility.EXPANDED, vm.uiState.value.hintState)
+        assertEquals(1, vm.uiState.value.hintUsageCount)
+
+        // Hide task and restore
+        vm.hideTaskCard()
+        assertEquals(SectionVisibility.HIDDEN, vm.uiState.value.taskCardState)
+        assertEquals(SectionVisibility.EXPANDED, vm.uiState.value.hintState)
+        vm.showTaskCard()
+        assertEquals(SectionVisibility.EXPANDED, vm.uiState.value.taskCardState)
+    }
+
+    @Test
+    fun `editor focus auto-compacts only expanded sections and preserves hidden sections and AI response`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        val engine = FakeEngine()
+        val vm = TaskTutorViewModel(engine, scope, dispatcher, logger = {})
+
+        vm.showHint()
+        vm.askAiTutor(sampleTask, sampleTask.starterCode, failedEval)
+        scope.advanceUntilIdle()
+
+        assertEquals(SectionVisibility.EXPANDED, vm.uiState.value.taskCardState)
+        assertEquals(SectionVisibility.EXPANDED, vm.uiState.value.hintState)
+        assertEquals(TaskTutorPanelState.EXPANDED, vm.uiState.value.panelState)
+
+        vm.enterEditorFocusMode()
+
+        assertEquals(SectionVisibility.COLLAPSED, vm.uiState.value.taskCardState)
+        assertEquals(SectionVisibility.COLLAPSED, vm.uiState.value.hintState)
+        assertEquals(TaskTutorPanelState.COLLAPSED, vm.uiState.value.panelState)
+        assertEquals("You're very close! Check the end of your string.", vm.uiState.value.responseText)
+    }
 }
