@@ -217,7 +217,9 @@ fun PyButton(
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.SemiBold,
             fontSize = 12.sp,
-            letterSpacing = 0.6.sp
+            letterSpacing = 0.6.sp,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

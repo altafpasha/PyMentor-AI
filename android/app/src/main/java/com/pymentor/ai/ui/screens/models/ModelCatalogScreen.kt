@@ -189,7 +189,7 @@ fun ModelRecommendationCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "REQ RAM: ${Formatters.formatBytes(model.minimum_ram_bytes)}",
                     fontFamily = FontFamily.Monospace,
@@ -203,6 +203,7 @@ fun ModelRecommendationCard(
                     color = PySoftAmber
                 )
             }
+            Spacer(modifier = Modifier.width(12.dp))
 
             when {
                 isActive -> PyBadge(text = "LOADED", color = PyStatusSuccess)
