@@ -32,6 +32,7 @@ import com.pymentor.ai.feature.ide.IdeViewModel
 import com.pymentor.ai.feature.projects.ProjectItem
 import com.pymentor.ai.feature.projects.ProjectManager
 import com.pymentor.ai.feature.tasks.TaskTestRunner
+import com.pymentor.ai.feature.tasks.TaskTutorViewModel
 import com.pymentor.ai.feature.tutor.TutorOrchestrator
 import com.pymentor.ai.modelmanager.DefaultModelDownloadManager
 import com.pymentor.ai.modelmanager.DownloadProgress
@@ -84,6 +85,7 @@ fun MainAppScaffold() {
     val pythonExecutor = remember { AndroidPythonExecutor(context) }
     val ideViewModel = remember { IdeViewModel(pythonExecutor, scope) }
     val tutorOrchestrator = remember { TutorOrchestrator(inferenceEngine, scope) }
+    val taskTutorViewModel = remember { TaskTutorViewModel(inferenceEngine, scope) }
     val taskRunner = remember { TaskTestRunner(pythonExecutor) }
     val projectManager = remember { ProjectManager(storageManager.projectsDir) }
     val benchmarkEngine = remember { BenchmarkEngine(inferenceEngine) }
@@ -96,6 +98,7 @@ fun MainAppScaffold() {
     val lastMetrics by inferenceEngine.lastMetrics.collectAsState()
     val ideState by ideViewModel.uiState.collectAsState()
     val tutorState by tutorOrchestrator.uiState.collectAsState()
+    val taskTutorState by taskTutorViewModel.uiState.collectAsState()
 
     var projects by remember { mutableStateOf<List<ProjectItem>>(emptyList()) }
     var activeModelId by remember { mutableStateOf<String?>(null) }
@@ -318,7 +321,25 @@ fun MainAppScaffold() {
                             },
                             isRunningTests = isRunningTask,
                             evaluationResult = taskResult,
-                            onRequestHint = { navigateTo(Screen.AI.route) }
+                            tutorState = taskTutorState,
+                            onRequestHint = {
+                                taskTutorViewModel.askAiTutor(
+                                    task = activeTask,
+                                    userCode = taskCode,
+                                    evaluationResult = taskResult
+                                )
+                            },
+                            onAskAnotherQuestion = { question ->
+                                taskTutorViewModel.askAiTutor(
+                                    task = activeTask,
+                                    userCode = taskCode,
+                                    evaluationResult = taskResult,
+                                    followUpQuestion = question
+                                )
+                            },
+                            onToggleTutorCollapse = { taskTutorViewModel.toggleCollapse() },
+                            onCloseTutor = { taskTutorViewModel.closeCard() },
+                            onOpenModels = { navigateTo(Screen.Models.route) }
                         )
                     }
                     composable(Screen.IDE.route) {

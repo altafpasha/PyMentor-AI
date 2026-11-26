@@ -243,6 +243,59 @@ $userMessage<|im_end|>
 """
     }
 
+    fun buildTaskTutorPrompt(
+        taskTitle: String,
+        taskDifficulty: String,
+        taskTopic: String,
+        taskInstructions: String,
+        userCode: String,
+        testPassed: Boolean?,
+        expectedOutput: String,
+        actualOutput: String,
+        feedbackMessage: String = "",
+        previousHints: List<String> = emptyList(),
+        followUpQuestion: String? = null
+    ): String {
+        val resultLabel = when (testPassed) {
+            true -> "PASSED"
+            false -> "FAILED"
+            null -> "NOT RUN"
+        }
+        val hintsBlock = if (previousHints.isNotEmpty()) {
+            "\nPREVIOUS HINTS:\n" + previousHints.joinToString("\n") { "- $it" }
+        } else ""
+        val userAsk = followUpQuestion?.takeIf { it.isNotBlank() }
+            ?: "Help me understand what to check next for this task without giving away the complete solution."
+
+        return """<|im_start|>system
+$SYSTEM_BASE
+
+[MODE: TASK_TUTOR]
+You are helping a student solve a coding task inside PyMentor.
+Prioritize:
+1. Understanding the task and comparing expected vs actual output.
+2. Identifying the student's mistake or next conceptual step.
+3. Giving a helpful hint without revealing the complete solution.
+4. Never silently modify the student's code.<|im_end|>
+--- TASK CONTEXT ---
+TASK: $taskTitle ($taskDifficulty · $taskTopic)
+INSTRUCTION: $taskInstructions
+USER CODE:
+```python
+$userCode
+```
+TEST RESULT: $resultLabel
+EXPECTED:
+$expectedOutput
+ACTUAL:
+$actualOutput
+${if (feedbackMessage.isNotBlank()) "FEEDBACK: $feedbackMessage" else ""}$hintsBlock
+<|im_start|>user
+$userAsk<|im_end|>
+<|im_start|>assistant
+"""
+    }
+
     private fun resolveEffectiveMode(selectedMode: TutorMode, intent: ConversationIntent): TutorMode {
         return when (intent) {
             ConversationIntent.HINT_REQUEST -> TutorMode.HINT

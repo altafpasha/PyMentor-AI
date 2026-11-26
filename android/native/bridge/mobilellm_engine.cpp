@@ -105,6 +105,40 @@ static std::vector<std::string> tokenizePreservingNewlines(const std::string& te
 static std::string buildStructuredResponse(const std::string& prompt) {
     std::string lower = toLowerCopy(prompt);
 
+    // 0. Task Tutor mode: analyze task context, expected vs actual output, and give a non-spoiler hint
+    if (lower.find("[mode: task_tutor]") != std::string::npos) {
+        auto extractField = [&](const std::string& label) -> std::string {
+            size_t pos = prompt.find(label);
+            if (pos == std::string::npos) return "";
+            pos += label.size();
+            size_t end = prompt.find('\n', pos);
+            std::string val = (end == std::string::npos) ? prompt.substr(pos) : prompt.substr(pos, end - pos);
+            while (!val.empty() && (val.front() == ' ' || val.front() == '\r')) val.erase(val.begin());
+            while (!val.empty() && (val.back() == ' ' || val.back() == '\r')) val.pop_back();
+            return val;
+        };
+
+        std::string expected = extractField("EXPECTED:\n");
+        std::string actual = extractField("ACTUAL:\n");
+
+        if (lower.find("test result: passed") != std::string::npos) {
+            return "Nice work! Your code passed the task checks. Try experimenting with a variation or move on to the next challenge.";
+        }
+        if (lower.find("nameerror") != std::string::npos || lower.find("syntaxerror") != std::string::npos) {
+            return "Your test run hit a Python error. Check the highlighted line for typos, missing quotes, or missing `:` / `()` before running tests again.";
+        }
+        if (!expected.empty() && !actual.empty() && expected != actual) {
+            if (expected.size() == actual.size() + 1 && expected.find(actual) == 0) {
+                return "You're very close! Your output is missing one character at the end (`" + std::string(1, expected.back()) + "`). Compare your output (`" + actual + "`) with the expected output (`" + expected + "`) carefully.";
+            }
+            return "Your output (`" + actual + "`) doesn't quite match the expected output (`" + expected + "`). Check spelling, spacing, and capitalization inside your `print()` statement.";
+        }
+        if (lower.find("test result: not run") != std::string::npos) {
+            return "Write your solution in the editor and tap **RUN TESTS** first so we can check your output against the task requirement (`" + expected + "`).";
+        }
+        return "Compare your current code with the task instructions and check what your `print()` statement outputs. Run tests after each small change to verify!";
+    }
+
     // 1. Casual greeting / social message: NEVER emit code, lessons, or exercises
     if (lower.find("do not include any code blocks") != std::string::npos) {
         return "Hey! Ready to learn some Python? You can ask me a question, share code to explain or debug, or we can work through a challenge together.";

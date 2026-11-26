@@ -25,6 +25,8 @@ dependencies {
     implementation(project(":core:common"))
     implementation(project(":core:model"))
     implementation(project(":python:executor"))
+    implementation(project(":ai:runtime"))
+    implementation(project(":ai:prompts"))
 
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
