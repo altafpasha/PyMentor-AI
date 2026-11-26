@@ -282,13 +282,21 @@ fun PyProgressBar(
 
 /**
  * Mobile Coding Keyboard Symbols Bar.
+ * Provides quick access to Python symbols, indentation, and auto-pair toggle.
  */
 @Composable
 fun PySymbolKeyboardBar(
     onSymbolClick: (String) -> Unit,
+    autoPairEnabled: Boolean = true,
+    onToggleAutoPair: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val symbols = listOf("Tab", ":", "(", ")", "[", "]", "{", "}", "=", "\"", "'", "->", "_", "#", "<", ">", "+", "-", "*", "/")
+    val symbols = listOf(
+        "Tab", "Indent", "Dedent",
+        ":", "=", "+", "-", "*", "/", "%",
+        "(", ")", "[", "]", "{", "}",
+        "_", ",", ".", "<", ">", "!", "&", "|", "@", "#", "'", "\""
+    )
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -296,8 +304,32 @@ fun PySymbolKeyboardBar(
             .border(1.dp, PySurfaceBorderSubtle)
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 6.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        if (onToggleAutoPair != null) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (autoPairEnabled) PySignalOrange.copy(alpha = 0.18f) else PyCardElevated)
+                    .border(
+                        1.dp,
+                        if (autoPairEnabled) PySignalOrange else PySurfaceBorder,
+                        RoundedCornerShape(8.dp)
+                    )
+                    .clickable { onToggleAutoPair() }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (autoPairEnabled) "PAIR:ON" else "PAIR:OFF",
+                    color = if (autoPairEnabled) PySignalOrange else PyTextMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp
+                )
+            }
+        }
         symbols.forEach { sym ->
             Box(
                 modifier = Modifier
@@ -310,7 +342,7 @@ fun PySymbolKeyboardBar(
             ) {
                 Text(
                     text = sym,
-                    color = if (sym == "Tab" || sym == ":") PySignalOrange else PyTextPrimary,
+                    color = if (sym in setOf("Tab", "Indent", "Dedent", ":")) PySignalOrange else PyTextPrimary,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp

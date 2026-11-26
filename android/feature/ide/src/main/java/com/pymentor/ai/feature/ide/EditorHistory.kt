@@ -1,16 +1,18 @@
 package com.pymentor.ai.feature.ide
 
+import androidx.compose.ui.text.input.TextFieldValue
 import java.util.ArrayDeque
 
 class EditorHistory(
-    private val maxHistory: Int = 50
+    private val maxHistory: Int = 100
 ) {
-    private val undoStack = ArrayDeque<String>()
-    private val redoStack = ArrayDeque<String>()
+    private val undoStack = ArrayDeque<TextFieldValue>()
+    private val redoStack = ArrayDeque<TextFieldValue>()
 
-    fun recordState(text: String) {
-        if (undoStack.isEmpty() || undoStack.peek() != text) {
-            undoStack.push(text)
+    fun recordState(value: TextFieldValue) {
+        val currentTop = undoStack.peek()
+        if (currentTop == null || currentTop.text != value.text) {
+            undoStack.push(value)
             if (undoStack.size > maxHistory) {
                 undoStack.removeLast()
             }
@@ -22,14 +24,14 @@ class EditorHistory(
 
     fun canRedo(): Boolean = redoStack.isNotEmpty()
 
-    fun undo(currentText: String): String? {
+    fun undo(): TextFieldValue? {
         if (!canUndo()) return null
         val current = undoStack.pop()
         redoStack.push(current)
         return undoStack.peek()
     }
 
-    fun redo(): String? {
+    fun redo(): TextFieldValue? {
         if (!canRedo()) return null
         val state = redoStack.pop()
         undoStack.push(state)

@@ -47,10 +47,17 @@ class TutorOrchestrator(
         _uiState.value = _uiState.value.copy(hintLevel = (current + 1).coerceAtMost(3))
     }
 
-    fun sendMessage(userText: String, contextCode: String = "") {
+    fun sendMessage(
+        userText: String,
+        contextCode: String = "",
+        fileName: String = "main.py",
+        cursorLine: Int = 1,
+        selectedCode: String = "",
+        errorOutput: String = ""
+    ) {
         if (userText.isBlank()) return
         if (inferenceEngine.state.value != EngineState.Ready) {
-            _uiState.value = _uiState.value.copy(error = "Model is not loaded. Please select and load a model first.")
+            _uiState.value = _uiState.value.copy(error = "No local AI model loaded. Download or load a compatible model in the Models catalog.")
             return
         }
 
@@ -67,7 +74,11 @@ class TutorOrchestrator(
             userMessage = userText,
             contextCode = contextCode,
             hintLevel = _uiState.value.hintLevel,
-            chatHistory = historyPairs
+            chatHistory = historyPairs,
+            fileName = fileName,
+            cursorLine = cursorLine,
+            selectedCode = selectedCode,
+            errorOutput = errorOutput
         )
 
         currentStreamJob = scope.launch(ioDispatcher) {

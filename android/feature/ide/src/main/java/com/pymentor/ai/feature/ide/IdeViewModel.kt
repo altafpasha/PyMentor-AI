@@ -1,5 +1,7 @@
 package com.pymentor.ai.feature.ide
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import com.pymentor.ai.python.executor.ExecutionEvent
 import com.pymentor.ai.python.executor.PythonExecutor
 import kotlinx.coroutines.*
@@ -11,9 +13,11 @@ import java.io.File
 data class OpenFile(
     val name: String,
     val path: String,
-    val content: String,
+    val textFieldValue: TextFieldValue,
     val isModified: Boolean = false
-)
+) {
+    val content: String get() = textFieldValue.text
+}
 
 data class AiDiffProposal(
     val originalCode: String,
@@ -23,16 +27,42 @@ data class AiDiffProposal(
 
 data class IdeUiState(
     val openFiles: List<OpenFile> = listOf(
-        OpenFile("main.py", "main.py", "# PyMentor AI Mobile IDE\n\ndef greet(name: str) -> str:\n    return f\"Hello, {name}!\"\n\nprint(greet(\"Android Developer\"))\n")
+        OpenFile(
+            name = "main.py",
+            path = "main.py",
+            textFieldValue = TextFieldValue(
+                text = "# PyMentor AI Mobile IDE\n\ndef greet(name: str) -> str:\n    return f\"Hello, {name}!\"\n\nprint(greet(\"Android Developer\"))\n",
+                selection = TextRange(0)
+            )
+        )
     ),
     val activeFileIndex: Int = 0,
     val isRunning: Boolean = false,
     val terminalOutput: String = "",
     val exitCode: Int? = null,
-    val activeDiffProposal: AiDiffProposal? = null
+    val activeDiffProposal: AiDiffProposal? = null,
+    val autoPairEnabled: Boolean = true,
+    val indentSize: Int = 4,
+    val searchQuery: String = "",
+    val replaceQuery: String = ""
 ) {
     val activeFile: OpenFile?
         get() = openFiles.getOrNull(activeFileIndex)
+
+    val selectedText: String
+        get() {
+            val tfv = activeFile?.textFieldValue ?: return ""
+            val min = tfv.selection.min.coerceIn(0, tfv.text.length)
+            val max = tfv.selection.max.coerceIn(0, tfv.text.length)
+            return if (max > min) tfv.text.substring(min, max) else ""
+        }
+
+    val cursorLineNumber: Int
+        get() {
+            val tfv = activeFile?.textFieldValue ?: return 1
+            val cursor = tfv.selection.start.coerceIn(0, tfv.text.length)
+            return tfv.text.substring(0, cursor).count { it == '\n' } + 1
+        }
 }
 
 class IdeViewModel(
@@ -50,7 +80,7 @@ class IdeViewModel(
     init {
         val initialFile = _uiState.value.activeFile
         if (initialFile != null) {
-            getHistory(initialFile.path).recordState(initialFile.content)
+            getHistory(initialFile.path).recordState(initialFile.textFieldValue)
         }
     }
 
@@ -58,32 +88,240 @@ class IdeViewModel(
         return historyMap.getOrPut(path) { EditorHistory() }
     }
 
-    fun updateCode(newText: String) {
+    /**
+     * Authoritative update for BasicTextField(value = TextFieldValue, onValueChange = ...).
+     * Handles auto-indentation when user presses Enter.
+     */
+    fun onTextFieldValueChange(newValue: TextFieldValue) {
         val state = _uiState.value
         val idx = state.activeFileIndex
         val currentFile = state.activeFile ?: return
+        val oldValue = currentFile.textFieldValue
 
-        getHistory(currentFile.path).recordState(newText)
+        // Auto-indentation on Enter: if a single '\n' was just inserted at cursor
+        val finalValue = applyAutoIndentIfNewline(oldValue, newValue, state.indentSize)
+
+        val textChanged = finalValue.text != oldValue.text
+        if (textChanged) {
+            getHistory(currentFile.path).recordState(finalValue)
+        }
+
         val updatedFiles = state.openFiles.toMutableList()
-        updatedFiles[idx] = currentFile.copy(content = newText, isModified = true)
-
+        updatedFiles[idx] = currentFile.copy(
+            textFieldValue = finalValue,
+            isModified = currentFile.isModified || textChanged
+        )
         _uiState.value = state.copy(openFiles = updatedFiles)
     }
 
-    fun undo() {
-        val currentFile = _uiState.value.activeFile ?: return
-        val restored = getHistory(currentFile.path).undo(currentFile.content)
-        if (restored != null) {
-            updateCode(restored)
+    /**
+     * Replaces full text programmatically (e.g. applying AI diff or loading file).
+     */
+    fun updateCode(newText: String) {
+        val current = _uiState.value.activeFile?.textFieldValue
+        val newCursor = newText.length
+        onTextFieldValueChange(
+            TextFieldValue(
+                text = newText,
+                selection = TextRange(newCursor),
+                composition = current?.composition
+            )
+        )
+    }
+
+    /**
+     * Inserts a programming shortcut at the EXACT current cursor/selection of the latest state.
+     * Supports smart paired insertion, wrapping selected text, Tab/Indent/Dedent.
+     */
+    fun insertShortcut(symbol: String) {
+        val state = _uiState.value
+        val currentFile = state.activeFile ?: return
+        val tfv = currentFile.textFieldValue
+        val text = tfv.text
+        val selStart = tfv.selection.min.coerceIn(0, text.length)
+        val selEnd = tfv.selection.max.coerceIn(0, text.length)
+        val hasSelection = selEnd > selStart
+        val indentUnit = " ".repeat(state.indentSize)
+
+        when (symbol) {
+            "Tab", "Indent" -> {
+                if (hasSelection) {
+                    val (updatedText, newRange) = indentSelectedLines(text, selStart, selEnd, indentUnit)
+                    commitEdit(TextFieldValue(updatedText, newRange))
+                } else {
+                    val updated = text.substring(0, selStart) + indentUnit + text.substring(selEnd)
+                    val newPos = selStart + indentUnit.length
+                    commitEdit(TextFieldValue(updated, TextRange(newPos)))
+                }
+            }
+            "Dedent" -> {
+                val (updatedText, newRange) = dedentLines(text, selStart, selEnd, state.indentSize)
+                commitEdit(TextFieldValue(updatedText, newRange))
+            }
+            "(", "[", "{", "\"", "'" -> {
+                val closing = when (symbol) {
+                    "(" -> ")"
+                    "[" -> "]"
+                    "{" -> "}"
+                    "\"" -> "\""
+                    "'" -> "'"
+                    else -> ""
+                }
+                if (state.autoPairEnabled && closing.isNotEmpty()) {
+                    if (hasSelection) {
+                        val selected = text.substring(selStart, selEnd)
+                        val wrapped = "$symbol$selected$closing"
+                        val updated = text.substring(0, selStart) + wrapped + text.substring(selEnd)
+                        commitEdit(TextFieldValue(updated, TextRange(selStart + 1, selEnd + 1)))
+                    } else {
+                        val updated = text.substring(0, selStart) + symbol + closing + text.substring(selEnd)
+                        commitEdit(TextFieldValue(updated, TextRange(selStart + 1)))
+                    }
+                } else {
+                    val updated = text.substring(0, selStart) + symbol + text.substring(selEnd)
+                    commitEdit(TextFieldValue(updated, TextRange(selStart + symbol.length)))
+                }
+            }
+            else -> {
+                val updated = text.substring(0, selStart) + symbol + text.substring(selEnd)
+                val newPos = selStart + symbol.length
+                commitEdit(TextFieldValue(updated, TextRange(newPos)))
+            }
         }
     }
 
-    fun redo() {
-        val currentFile = _uiState.value.activeFile ?: return
-        val redone = getHistory(currentFile.path).redo()
-        if (redone != null) {
-            updateCode(redone)
+    fun toggleAutoPair() {
+        _uiState.value = _uiState.value.copy(autoPairEnabled = !_uiState.value.autoPairEnabled)
+    }
+
+    fun updateSearchQuery(query: String) {
+        _uiState.value = _uiState.value.copy(searchQuery = query)
+    }
+
+    fun updateReplaceQuery(query: String) {
+        _uiState.value = _uiState.value.copy(replaceQuery = query)
+    }
+
+    fun replaceNext() {
+        val state = _uiState.value
+        val query = state.searchQuery
+        if (query.isEmpty()) return
+        val tfv = state.activeFile?.textFieldValue ?: return
+        val startFrom = tfv.selection.max.coerceIn(0, tfv.text.length)
+        var matchIdx = tfv.text.indexOf(query, startFrom)
+        if (matchIdx == -1 && startFrom > 0) {
+            matchIdx = tfv.text.indexOf(query, 0)
         }
+        if (matchIdx != -1) {
+            val updated = tfv.text.substring(0, matchIdx) + state.replaceQuery + tfv.text.substring(matchIdx + query.length)
+            val newCursor = matchIdx + state.replaceQuery.length
+            commitEdit(TextFieldValue(updated, TextRange(newCursor)))
+        }
+    }
+
+    private fun commitEdit(newTfv: TextFieldValue) {
+        val state = _uiState.value
+        val idx = state.activeFileIndex
+        val currentFile = state.activeFile ?: return
+        getHistory(currentFile.path).recordState(newTfv)
+        val updatedFiles = state.openFiles.toMutableList()
+        updatedFiles[idx] = currentFile.copy(textFieldValue = newTfv, isModified = true)
+        _uiState.value = state.copy(openFiles = updatedFiles)
+    }
+
+    fun canUndo(): Boolean {
+        val path = _uiState.value.activeFile?.path ?: return false
+        return getHistory(path).canUndo()
+    }
+
+    fun canRedo(): Boolean {
+        val path = _uiState.value.activeFile?.path ?: return false
+        return getHistory(path).canRedo()
+    }
+
+    fun undo() {
+        val state = _uiState.value
+        val idx = state.activeFileIndex
+        val currentFile = state.activeFile ?: return
+        val restored = getHistory(currentFile.path).undo() ?: return
+        val updatedFiles = state.openFiles.toMutableList()
+        updatedFiles[idx] = currentFile.copy(textFieldValue = restored, isModified = true)
+        _uiState.value = state.copy(openFiles = updatedFiles)
+    }
+
+    fun redo() {
+        val state = _uiState.value
+        val idx = state.activeFileIndex
+        val currentFile = state.activeFile ?: return
+        val redone = getHistory(currentFile.path).redo() ?: return
+        val updatedFiles = state.openFiles.toMutableList()
+        updatedFiles[idx] = currentFile.copy(textFieldValue = redone, isModified = true)
+        _uiState.value = state.copy(openFiles = updatedFiles)
+    }
+
+    private fun applyAutoIndentIfNewline(
+        oldValue: TextFieldValue,
+        newValue: TextFieldValue,
+        indentSize: Int
+    ): TextFieldValue {
+        if (newValue.text.length != oldValue.text.length + 1) return newValue
+        val cursor = newValue.selection.start
+        if (!newValue.selection.collapsed || cursor <= 0 || cursor > newValue.text.length) return newValue
+        if (newValue.text[cursor - 1] != '\n') return newValue
+
+        // Find the line immediately before '\n'
+        val lineStart = newValue.text.lastIndexOf('\n', cursor - 2) + 1
+        val prevLine = newValue.text.substring(lineStart, cursor - 1)
+        val leadingSpaces = prevLine.takeWhile { it == ' ' }.length
+        val extraIndent = if (prevLine.trimEnd().endsWith(":")) indentSize else 0
+        val indent = " ".repeat(leadingSpaces + extraIndent)
+        if (indent.isEmpty()) return newValue
+
+        val updatedText = newValue.text.substring(0, cursor) + indent + newValue.text.substring(cursor)
+        return newValue.copy(
+            text = updatedText,
+            selection = TextRange(cursor + indent.length)
+        )
+    }
+
+    private fun indentSelectedLines(
+        text: String,
+        selStart: Int,
+        selEnd: Int,
+        indentUnit: String
+    ): Pair<String, TextRange> {
+        val blockStart = text.lastIndexOf('\n', (selStart - 1).coerceAtLeast(0)) + 1
+        val blockEnd = text.indexOf('\n', selEnd).let { if (it == -1) text.length else it }
+        val block = text.substring(blockStart, blockEnd)
+        val lines = block.split('\n')
+        val indented = lines.joinToString("\n") { "$indentUnit$it" }
+        val updated = text.substring(0, blockStart) + indented + text.substring(blockEnd)
+        val addedTotal = lines.size * indentUnit.length
+        return updated to TextRange(selStart + indentUnit.length, selEnd + addedTotal)
+    }
+
+    private fun dedentLines(
+        text: String,
+        selStart: Int,
+        selEnd: Int,
+        indentSize: Int
+    ): Pair<String, TextRange> {
+        val blockStart = text.lastIndexOf('\n', (selStart - 1).coerceAtLeast(0)) + 1
+        val blockEnd = text.indexOf('\n', selEnd).let { if (it == -1) text.length else it }
+        val block = text.substring(blockStart, blockEnd)
+        val lines = block.split('\n')
+        var firstLineRemoved = 0
+        var totalRemoved = 0
+        val dedented = lines.mapIndexed { idx, line ->
+            val spaces = line.takeWhile { it == ' ' }.length.coerceAtMost(indentSize)
+            if (idx == 0) firstLineRemoved = spaces
+            totalRemoved += spaces
+            line.drop(spaces)
+        }.joinToString("\n")
+        val updated = text.substring(0, blockStart) + dedented + text.substring(blockEnd)
+        val newStart = (selStart - firstLineRemoved).coerceAtLeast(blockStart)
+        val newEnd = (selEnd - totalRemoved).coerceAtLeast(newStart)
+        return updated to TextRange(newStart, newEnd)
     }
 
     fun runCode(workspaceDir: File) {

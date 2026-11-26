@@ -324,15 +324,33 @@ fun MainAppScaffold() {
                     composable(Screen.IDE.route) {
                         MobileIdeScreen(
                             state = ideState,
-                            onCodeChange = { ideViewModel.updateCode(it) },
+                            tutorState = tutorState,
+                            isModelReady = engineState == EngineState.Ready,
+                            onTextFieldValueChange = { ideViewModel.onTextFieldValueChange(it) },
+                            onInsertShortcut = { ideViewModel.insertShortcut(it) },
+                            onToggleAutoPair = { ideViewModel.toggleAutoPair() },
                             onUndo = { ideViewModel.undo() },
                             onRedo = { ideViewModel.redo() },
+                            onSearchQueryChange = { ideViewModel.updateSearchQuery(it) },
+                            onReplaceQueryChange = { ideViewModel.updateReplaceQuery(it) },
+                            onReplaceNext = { ideViewModel.replaceNext() },
                             onRunCode = { ideViewModel.runCode(storageManager.projectsDir) },
                             onStopCode = { ideViewModel.stopCode() },
                             onApplyAiDiff = { ideViewModel.applyAiDiff() },
                             onRejectAiDiff = { ideViewModel.rejectAiDiff() },
-                            onOpenFiles = { navigateTo(Screen.Projects.route) },
-                            onOpenAi = { navigateTo(Screen.AI.route) }
+                            onProposeAiDiff = { orig, prop, exp -> ideViewModel.proposeAiDiff(orig, prop, exp) },
+                            onAskAiMentor = { mode, prompt ->
+                                tutorOrchestrator.setMode(mode)
+                                tutorOrchestrator.sendMessage(
+                                    userText = prompt,
+                                    contextCode = ideState.activeFile?.content ?: "",
+                                    fileName = ideState.activeFile?.name ?: "main.py",
+                                    cursorLine = ideState.cursorLineNumber,
+                                    selectedCode = ideState.selectedText,
+                                    errorOutput = if (ideState.exitCode != null && ideState.exitCode != 0) ideState.terminalOutput else ""
+                                )
+                            },
+                            onOpenFiles = { navigateTo(Screen.Projects.route) }
                         )
                     }
                     composable(Screen.AI.route) {
@@ -340,13 +358,22 @@ fun MainAppScaffold() {
                             state = tutorState,
                             activeModelName = activeModelName,
                             isModelReady = engineState == EngineState.Ready,
-                            onSendMessage = { msg -> tutorOrchestrator.sendMessage(msg, ideState.activeFile?.content ?: "") },
+                            onSendMessage = { msg ->
+                                tutorOrchestrator.sendMessage(
+                                    userText = msg,
+                                    contextCode = ideState.activeFile?.content ?: "",
+                                    fileName = ideState.activeFile?.name ?: "main.py",
+                                    cursorLine = ideState.cursorLineNumber,
+                                    selectedCode = ideState.selectedText,
+                                    errorOutput = if (ideState.exitCode != null && ideState.exitCode != 0) ideState.terminalOutput else ""
+                                )
+                            },
                             onModeChange = { tutorOrchestrator.setMode(it) },
                             onStopGeneration = { tutorOrchestrator.stopGeneration() },
                             onClearChat = { tutorOrchestrator.clearChat() },
                             onNextHint = { tutorOrchestrator.incrementHintLevel() },
                             onInsertCodeToIde = { code ->
-                                ideViewModel.updateCode(code)
+                                ideViewModel.insertShortcut(code)
                                 navigateTo(Screen.IDE.route)
                             }
                         )

@@ -105,55 +105,95 @@ static std::vector<std::string> tokenizePreservingNewlines(const std::string& te
 static std::string buildStructuredResponse(const std::string& prompt) {
     std::string lower = toLowerCopy(prompt);
 
+    if (lower.find("[mode: quiz]") != std::string::npos) {
+        return "<think>\n"
+               "1. User is in QUIZ mode.\n"
+               "2. Ask a concise conceptual question to reinforce Python indentation & loop syntax.\n"
+               "</think>\n"
+               "**Quick Check:**\n\n"
+               "What happens in Python if you forget the `:` at the end of a `for` or `if` statement, or forget to indent the next line?\n\n"
+               "Reply with your answer, or switch to **HINT** mode if you want a clue!";
+    }
+
+    if (lower.find("[mode: debug]") != std::string::npos || lower.find("syntaxerror") != std::string::npos || lower.find("missing") != std::string::npos || (lower.find("for ") != std::string::npos && lower.find("range") != std::string::npos && lower.find(":") == std::string::npos)) {
+        if (lower.find("[mode: solve]") != std::string::npos) {
+            return "<think>\n"
+                   "1. User explicitly requested SOLVE.\n"
+                   "2. Provide corrected code with colon and indentation.\n"
+                   "</think>\n"
+                   "Here is the corrected code:\n\n"
+                   "```python\n"
+                   "for i in range(5):\n"
+                   "    print(i)\n"
+                   "```";
+        }
+        return "<think>\n"
+               "1. Inspect the user's code and error context.\n"
+               "2. Detect missing colon or syntax issue.\n"
+               "3. Teach the rule and give a hint WITHOUT silently rewriting the whole file.\n"
+               "</think>\n"
+               "You may be missing a colon (`:`) at the end of your `for` or `if` statement, or have an indentation mismatch.\n\n"
+               "Python uses `:` to mark the start of a code block, followed by 4-space indentation.\n\n"
+               "• Try adding `:` at the end of the header line.\n"
+               "• Check that the body line underneath is indented with `Tab` (4 spaces).\n\n"
+               "Hint:\n"
+               "```python\n"
+               "for i in range(5):\n"
+               "    # indented body here\n"
+               "```\n\n"
+               "What do you think should be indented inside the loop?";
+    }
+
     if (lower.find("loop") != std::string::npos || lower.find("for ") != std::string::npos || lower.find("while") != std::string::npos) {
         return "<think>\n"
                "1. Identify user topic: Python loops (for and while).\n"
-               "2. Structure explanation for mobile readability: concise definition, clean runnable code example, and key takeaway.\n"
-               "3. Verify syntax and indentation (4 spaces).\n"
+               "2. Teach concept simply, show small example, and invite user to try.\n"
                "</think>\n"
                "Loops repeat a block of code without rewriting it.\n\n"
                "• `for` loop: iterates over a sequence like `range()` or a list.\n"
                "• `while` loop: repeats as long as a condition stays `True`.\n\n"
                "```python\n"
-               "# Print numbers 1 to 5 using a for loop\n"
                "for i in range(1, 6):\n"
-               "    print(f\"Step {i}\")\n\n"
-               "# Countdown using a while loop\n"
-               "count = 3\n"
-               "while count > 0:\n"
-               "    print(count)\n"
-               "    count -= 1\n"
+               "    print(f\"Step {i}\")\n"
                "```\n\n"
-               "Tip: Remember `range(1, 6)` stops before `6`, and always update your `while` condition to avoid infinite loops.";
+               "Now try writing a loop in your editor that prints numbers `1` to `3`!";
+    }
+
+    if (lower.find("[mode: review]") != std::string::npos) {
+        return "<think>\n"
+               "1. Review code for readability, naming, type hints, and edge cases.\n"
+               "</think>\n"
+               "**Code Review Notes:**\n\n"
+               "• **Readability:** Clear function/variable naming and consistent 4-space indentation.\n"
+               "• **Safety:** Consider adding input validation or type hints (`-> str`) for functions.\n"
+               "• **Next Step:** Try running your script in the **TERMINAL** tab to verify edge cases.";
     }
 
     if (lower.find("function") != std::string::npos || lower.find("def ") != std::string::npos) {
         return "<think>\n"
                "1. Identify user topic: Python functions.\n"
-               "2. Show parameters, type hints, and return value clearly.\n"
+               "2. Explain parameters, return values, and invite practice.\n"
                "</think>\n"
                "Functions bundle reusable logic under a clear name using `def`.\n\n"
                "```python\n"
                "def calculate_area(width: float, height: float) -> float:\n"
-               "    \"\"\"Return the area of a rectangle.\"\"\"\n"
                "    return width * height\n\n"
-               "result = calculate_area(5.0, 3.0)\n"
-               "print(f\"Area: {result}\")\n"
+               "print(calculate_area(5.0, 3.0))\n"
                "```\n\n"
-               "Use `return` to send a value back to the caller.";
+               "Try writing a function `square(n)` that returns `n * n`!";
     }
 
     return "<think>\n"
            "1. Analyze the user's Python query.\n"
-           "2. Provide a concise explanation followed by a clean, runnable code snippet.\n"
+           "2. Explain the concept concisely and suggest a small step to try in the IDE.\n"
            "</think>\n"
-           "Here is a clean Python example you can run directly in the IDE:\n\n"
+           "Here is a clean starting pattern you can test in the editor:\n\n"
            "```python\n"
            "def greet(name: str) -> str:\n"
            "    return f\"Hello, {name}!\"\n\n"
            "print(greet(\"PyMentor\"))\n"
            "```\n\n"
-           "Tap **INSERT TO IDE** below to test or modify this snippet locally.";
+           "Try modifying the message or adding a parameter, then tap **RUN** to see the output.";
 }
 
 bool MobileLlmEngine::generate(
