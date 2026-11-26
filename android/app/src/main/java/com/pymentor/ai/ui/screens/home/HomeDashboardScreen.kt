@@ -124,17 +124,21 @@ private fun DashboardHeader(state: HomeDashboardState) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Top
         ) {
-            Column {
-                Text(
-                    text = "PYMENTOR AI",
-                    style = PyTypography.displayLarge,
-                    color = PyTextPrimary
-                )
-                Text(
-                    text = "OFFLINE DEVELOPMENT SYSTEM",
-                    style = PySectionHeaderStyle,
-                    color = PyTextSecondary
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PyMentorLogoMark(size = 36.dp)
+                Spacer(modifier = Modifier.width(12.dp))
+                Column {
+                    Text(
+                        text = "PYMENTOR AI",
+                        style = PyTypography.displayLarge,
+                        color = PyTextPrimary
+                    )
+                    Text(
+                        text = "OFFLINE DEVELOPMENT SYSTEM",
+                        style = PySectionHeaderStyle,
+                        color = PyTextSecondary
+                    )
+                }
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,

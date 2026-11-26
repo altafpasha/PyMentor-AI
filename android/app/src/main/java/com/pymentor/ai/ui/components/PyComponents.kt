@@ -18,12 +18,73 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pymentor.ai.ui.theme.*
+
+/**
+ * Original PyMentor AI Brand Logo Mark (vector geometric P + code chevron + AI core node).
+ */
+@Composable
+fun PyMentorLogoMark(
+    modifier: Modifier = Modifier,
+    size: androidx.compose.ui.unit.Dp = 34.dp
+) {
+    val mintHighlight = Color(0xFF36F5B3)
+    val emeraldMid = Color(0xFF12D995)
+    val darkForest = Color(0xFF071A13)
+    val tealBorder = Color(0xFF064E40)
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(10.dp))
+            .background(darkForest)
+            .border(1.dp, tealBorder, RoundedCornerShape(10.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize().padding(6.dp)) {
+            val w = this.size.width
+            val h = this.size.height
+
+            // Vertical P-stem
+            drawRect(
+                color = mintHighlight,
+                topLeft = androidx.compose.ui.geometry.Offset(w * 0.14f, h * 0.08f),
+                size = androidx.compose.ui.geometry.Size(w * 0.18f, h * 0.84f)
+            )
+
+            // Geometric code-chevron bowl
+            val bowl = Path().apply {
+                moveTo(w * 0.32f, h * 0.08f)
+                lineTo(w * 0.68f, h * 0.08f)
+                lineTo(w * 0.88f, h * 0.30f)
+                lineTo(w * 0.88f, h * 0.44f)
+                lineTo(w * 0.68f, h * 0.62f)
+                lineTo(w * 0.40f, h * 0.62f)
+                lineTo(w * 0.50f, h * 0.45f)
+                lineTo(w * 0.65f, h * 0.45f)
+                lineTo(w * 0.70f, h * 0.38f)
+                lineTo(w * 0.70f, h * 0.31f)
+                lineTo(w * 0.65f, h * 0.25f)
+                lineTo(w * 0.32f, h * 0.25f)
+                close()
+            }
+            drawPath(path = bowl, color = emeraldMid)
+
+            // Computational AI node dot
+            drawCircle(
+                color = mintHighlight,
+                radius = w * 0.11f,
+                center = androidx.compose.ui.geometry.Offset(w * 0.68f, h * 0.80f)
+            )
+        }
+    }
+}
 
 /**
  * Industrial Control Panel Card with dark charcoal surface, subtle 3D depth,
