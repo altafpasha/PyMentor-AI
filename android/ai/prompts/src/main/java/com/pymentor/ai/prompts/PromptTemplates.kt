@@ -27,6 +27,15 @@ enum class AiAction(val label: String) {
 }
 
 data class AiTutorContext(
+    val lessonId: String? = null,
+    val lessonTitle: String? = null,
+    val moduleTitle: String? = null,
+    val lessonDescription: String? = null,
+    val learningObjectives: List<String> = emptyList(),
+    val theoryContent: String? = null,
+    val lessonExample: String? = null,
+    val currentExercise: String? = null,
+    val expectedOutput: String? = null,
     val selectedCode: String? = null,
     val fullCode: String = "",
     val fileName: String = "main.py",
@@ -35,6 +44,9 @@ data class AiTutorContext(
     val terminalOutput: String? = null,
     val compilerErrors: String? = null,
     val currentAction: AiAction = AiAction.CHAT,
+    val completedLessons: List<String> = emptyList(),
+    val userLevel: String? = null,
+    val previousAttempts: List<String> = emptyList(),
     val conversationHistory: List<Pair<String, String>> = emptyList()
 )
 
@@ -326,61 +338,98 @@ $userAsk<|im_end|>
         isQuizActive: Boolean = false
     ): String {
         val action = context.currentAction
+        val hasLesson = !context.lessonId.isNullOrBlank() && !context.lessonTitle.isNullOrBlank()
         val hasSelection = !context.selectedCode.isNullOrBlank()
         val hasExecutionOutput = !context.terminalOutput.isNullOrBlank() || !context.compilerErrors.isNullOrBlank()
 
+        val lessonRelevanceRule = """
+STRICT LESSON RELEVANCE RULE:
+You must teach and respond based on the student's CURRENT LESSON CONTEXT.
+The current lesson content, objectives, exercise and title are authoritative.
+- Do not invent a different lesson.
+- Do not switch topics or introduce advanced concepts unrelated to the current lesson.
+- Do not teach functions/def, loops, classes, or conditions unless they are part of the current lesson.
+- Do not assume that the editor code defines a different lesson topic.
+- Do not reuse stale context from a previously opened lesson.
+- If lesson context is missing, do not pretend you know the current lesson; focus only on the provided code or ask what they are learning.""".trimIndent()
+
         val actionInstruction = when (action) {
             AiAction.EXPLAIN -> """[ACTION: EXPLAIN]
-You are a Python tutor. Explain the provided ${if (hasSelection) "selected code" else "code"} in simple language.
-Focus on what it does, how it works, and why. Use beginner-friendly examples only when helpful.
-${if (hasSelection) "Focus primarily on the Selected Code." else "Explain the active file or code around line ${context.cursorLine ?: 1}."}"""
+Explain the ${if (hasSelection) "selected code in relation to the current lesson" else "current lesson's example code and concept"} in simple language.
+${if (hasSelection) "Focus primarily on the Selected Code while keeping the lesson context." else ""}"""
 
             AiAction.HINT -> """[ACTION: HINT (Level $hintLevel of 3)]
-You are a programming mentor. Help the student solve the problem themselves.
-Provide only the next useful hint. Do not immediately give the complete solution unless the student explicitly requests it.
+Give a progressive hint related to the current lesson or exercise without giving away the full answer.
 ${when (hintLevel) {
     1 -> "Give a conceptual hint pointing to what to investigate."
-    2 -> "Give a more specific hint about the Python construct or logic."
+    2 -> "Give a more specific hint about the construct or line."
     else -> "Give a strong structural hint without writing the full solution."
 }}"""
 
             AiAction.DEBUG -> """[ACTION: DEBUG]
-You are an experienced Python debugging mentor. Analyze the provided code and actual errors/output.
-Identify the root cause, explain why it happens, and provide the smallest correction.
-Don't invent runtime errors or claim code was executed unless execution results were provided.
-${if (hasExecutionOutput) "[EXECUTION OUTPUT AVAILABLE] Use the actual terminal/error output below." else "[NO EXECUTION OUTPUT] Perform static code analysis only and clearly note that the code has not been executed yet."}"""
+Analyze the current lesson/exercise, editor code, selected code, and actual errors/output.
+Identify the root cause, explain why it happens in the context of the current lesson, and provide the smallest fix.
+${if (hasExecutionOutput) "[EXECUTION OUTPUT AVAILABLE] Use the actual terminal/error output below." else "[NO EXECUTION OUTPUT] Perform static code analysis only and clearly state the code has not been executed yet."}"""
 
-            AiAction.TEACH -> """[ACTION: TEACH]
-You are a patient Python tutor. Teach the concept used in the ${if (hasSelection) "selected code" else "current code"}.
-Explain the concept, why it works, provide a simple example, and finish with one short practice question."""
+            AiAction.TEACH -> if (hasLesson) {
+                """[ACTION: TEACH]
+Teach the actual lesson loaded in the app: "${context.lessonTitle}".
+Structure:
+1. What you're learning
+2. Simple explanation
+3. Why it matters
+4. Explanation of the lesson's actual code
+5. Expected output
+6. One short practice exercise
+Only teach concepts covered in this lesson."""
+            } else {
+                """[ACTION: TEACH]
+No specific lesson is currently loaded. Do not invent a fake lesson title. Teach only the concept directly shown in the editor/selected code, or ask the student which lesson they want to learn."""
+            }
 
             AiAction.REVIEW -> """[ACTION: REVIEW]
-Review the provided Python code. Prioritize actual bugs, correctness, readability, performance, and maintainability.
-Clearly distinguish errors from optional improvements. Avoid nitpicking correct beginner code."""
+Review the current code against the current lesson objectives (if loaded).
+Prioritize actual bugs and correctness over nitpicking; avoid reviewing advanced topics not in the current lesson."""
 
             AiAction.QUIZ -> """[ACTION: QUIZ]
-Create an interactive quiz based on the ${if (hasSelection) "selected code" else "current code/topic"}.
-Ask one question at a time. Wait for the student's response before revealing the answer. Maintain quiz context across turns.
-${if (isQuizActive) "[QUIZ ACTIVE] Evaluate the student's answer if they responded, explain why it is right or wrong, and ask the next question." else ""}"""
+Generate a quiz strictly from the current lesson theory, objectives, and examples (or provided code if no lesson is loaded).
+Ask one question at a time. Do not quiz on future topics.
+${if (isQuizActive) "[QUIZ ACTIVE] Evaluate the student's answer, explain why it is right or wrong, and ask the next question." else ""}"""
 
             AiAction.CHAT -> {
                 if (isQuizActive) {
                     """[ACTION: QUIZ] [QUIZ ACTIVE]
-Evaluate the student's quiz answer, explain why it is right or wrong, and optionally ask the next question."""
+Evaluate the student's quiz answer in the context of the current lesson, explain why it is right or wrong, and optionally ask the next question."""
                 } else {
-                    return buildPrompt(
-                        mode = TutorMode.LEARN,
-                        userMessage = userMessage,
-                        contextCode = context.fullCode,
-                        hintLevel = hintLevel,
-                        chatHistory = context.conversationHistory,
-                        fileName = context.fileName,
-                        cursorLine = context.cursorLine ?: 1,
-                        selectedCode = context.selectedCode.orEmpty(),
-                        errorOutput = context.compilerErrors.orEmpty()
-                    )
+                    """[ACTION: CHAT]
+Answer the student's question concisely using the current lesson context if relevant."""
                 }
             }
+        }
+
+        val lessonBlock = if (hasLesson) {
+            buildString {
+                append("\n--- CURRENT LESSON CONTEXT ---\n")
+                append("LESSON ID: ${context.lessonId}\n")
+                if (!context.moduleTitle.isNullOrBlank()) append("MODULE: ${context.moduleTitle}\n")
+                append("LESSON TITLE: ${context.lessonTitle}\n")
+                if (!context.userLevel.isNullOrBlank()) append("USER LEVEL: ${context.userLevel}\n")
+                if (!context.theoryContent.isNullOrBlank()) append("THEORY: ${context.theoryContent}\n")
+                if (context.learningObjectives.isNotEmpty()) {
+                    append("OBJECTIVES: ${context.learningObjectives.joinToString("; ")}\n")
+                }
+                if (!context.lessonExample.isNullOrBlank()) {
+                    append("LESSON EXAMPLE:\n```python\n${context.lessonExample}\n```\n")
+                }
+                if (!context.expectedOutput.isNullOrBlank()) {
+                    append("EXPECTED OUTPUT: ${context.expectedOutput}\n")
+                }
+                if (!context.currentExercise.isNullOrBlank()) {
+                    append("CURRENT EXERCISE: ${context.currentExercise}\n")
+                }
+            }
+        } else {
+            "\n--- CURRENT LESSON CONTEXT ---\nLESSON ID: NONE (Standalone IDE session)\n"
         }
 
         val historyBlock = if (context.conversationHistory.isNotEmpty()) {
@@ -414,8 +463,10 @@ Evaluate the student's quiz answer, explain why it is right or wrong, and option
         return """<|im_start|>system
 $SYSTEM_BASE
 
+$lessonRelevanceRule
+
 $actionInstruction<|im_end|>
-$historyBlock$contextBlock
+$lessonBlock$historyBlock$contextBlock
 <|im_start|>user
 $userMessage<|im_end|>
 <|im_start|>assistant

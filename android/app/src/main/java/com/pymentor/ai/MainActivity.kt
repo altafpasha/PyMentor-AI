@@ -238,6 +238,8 @@ fun MainAppScaffold() {
     var completedTaskIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var completedLessonIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var currentLessonId by remember { mutableStateOf("L01") }
+    var activeLesson by remember { mutableStateOf<Lesson?>(null) }
+    var activeModule by remember { mutableStateOf<CurriculumLevel?>(null) }
     var streakDays by remember { mutableIntStateOf(1) }
     var taskCode by remember { mutableStateOf(activeTask.starterCode) }
     var taskResult by remember { mutableStateOf<TaskEvaluationResult?>(null) }
@@ -294,6 +296,8 @@ fun MainAppScaffold() {
             streakDays = stats.currentStreak.coerceAtLeast(1)
             completedLessonIds = prefs.completedLessonIds
             currentLessonId = prefs.currentLessonId
+            activeLesson = OfflineCurriculum.allLessons.firstOrNull { it.id == prefs.currentLessonId }
+            activeModule = curriculumLevels.firstOrNull { lvl -> lvl.lessons.any { it.id == prefs.currentLessonId } }
 
             val allTaskProgress = database.taskProgressDao().getAllTaskProgress()
             completedTaskIds = allTaskProgress.filter { it.isCompleted }.map { it.taskId }.toSet()
@@ -595,16 +599,26 @@ fun MainAppScaffold() {
                             recommendedLesson = recommended,
                             onOpenLesson = { lesson ->
                                 currentLessonId = lesson.id
+                                activeLesson = lesson
+                                activeModule = curriculumLevels.firstOrNull { lvl -> lvl.lessons.any { it.id == lesson.id } }
                                 scope.launch(Dispatchers.IO) { prefsStore.setCurrentLessonId(lesson.id) }
                             },
                             onCompleteLesson = { lesson, nextLesson ->
                                 completedLessonIds = completedLessonIds + lesson.id
-                                if (nextLesson != null) currentLessonId = nextLesson.id
+                                if (nextLesson != null) {
+                                    currentLessonId = nextLesson.id
+                                    activeLesson = nextLesson
+                                    activeModule = curriculumLevels.firstOrNull { lvl -> lvl.lessons.any { it.id == nextLesson.id } }
+                                }
                                 scope.launch(Dispatchers.IO) {
                                     prefsStore.markLessonCompleted(lesson.id, nextLesson?.id)
                                 }
                             },
-                            onTryCodeInIde = { lesson, _ ->
+                            onTryCodeInIde = { lesson, level ->
+                                currentLessonId = lesson.id
+                                activeLesson = lesson
+                                activeModule = level
+                                scope.launch(Dispatchers.IO) { prefsStore.setCurrentLessonId(lesson.id) }
                                 if (lesson.codeExample.isNotBlank()) {
                                     ideViewModel.updateCode("# Lesson: ${lesson.title}\n${lesson.codeExample}\n")
                                 }
@@ -732,7 +746,17 @@ fun MainAppScaffold() {
                             },
                             onRunAiAction = { action, prompt ->
                                 val hasErrorOutput = ideState.exitCode != null && ideState.exitCode != 0
+                                val lesson = activeLesson
+                                val mod = activeModule
                                 val ctx = AiTutorContext(
+                                    lessonId = lesson?.id,
+                                    lessonTitle = lesson?.title,
+                                    moduleTitle = mod?.title,
+                                    lessonDescription = mod?.description,
+                                    theoryContent = lesson?.content,
+                                    lessonExample = lesson?.codeExample,
+                                    expectedOutput = lesson?.expectedOutput,
+                                    currentExercise = lesson?.practicePrompt?.takeIf { it.isNotBlank() } ?: activeTask.instructions,
                                     selectedCode = ideState.selectedText.takeIf { it.isNotBlank() },
                                     fullCode = ideState.activeFile?.content ?: "",
                                     fileName = ideState.activeFile?.name ?: "main.py",
@@ -740,7 +764,9 @@ fun MainAppScaffold() {
                                     language = "Python",
                                     terminalOutput = ideState.terminalOutput.takeIf { it.isNotBlank() },
                                     compilerErrors = if (hasErrorOutput) ideState.terminalOutput else null,
-                                    currentAction = action
+                                    currentAction = action,
+                                    completedLessons = completedLessonIds.toList(),
+                                    userLevel = mod?.difficultyTier
                                 )
                                 tutorOrchestrator.runIdeAction(action, prompt, ctx)
                             },

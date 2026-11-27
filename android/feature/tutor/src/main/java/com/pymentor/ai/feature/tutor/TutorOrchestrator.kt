@@ -29,6 +29,7 @@ data class ChatMessage(
 data class TutorChatState(
     val currentMode: TutorMode = TutorMode.LEARN,
     val currentAction: AiAction = AiAction.CHAT,
+    val currentLessonId: String? = null,
     val isQuizActive: Boolean = false,
     val lastSelectionHash: Int? = null,
     val messages: List<ChatMessage> = emptyList(),
@@ -98,8 +99,10 @@ class TutorOrchestrator(
             return
         }
 
-        val selectionHash = (context.selectedCode.orEmpty() + "|" + context.fileName).hashCode()
-        val nextHintLevel = if (action == AiAction.HINT &&
+        val lessonChanged = context.lessonId != _uiState.value.currentLessonId
+        val selectionHash = (context.lessonId.orEmpty() + "|" + context.selectedCode.orEmpty() + "|" + context.fileName).hashCode()
+        val nextHintLevel = if (!lessonChanged &&
+            action == AiAction.HINT &&
             _uiState.value.currentAction == AiAction.HINT &&
             _uiState.value.lastSelectionHash == selectionHash
         ) {
@@ -107,9 +110,10 @@ class TutorOrchestrator(
         } else {
             1
         }
-        val nextQuizActive = when (action) {
-            AiAction.QUIZ -> true
-            AiAction.CHAT -> _uiState.value.isQuizActive
+        val nextQuizActive = when {
+            lessonChanged && action != AiAction.QUIZ -> false
+            action == AiAction.QUIZ -> true
+            action == AiAction.CHAT -> _uiState.value.isQuizActive
             else -> false
         }
         val mappedMode = when (action) {
@@ -122,9 +126,14 @@ class TutorOrchestrator(
             AiAction.CHAT -> _uiState.value.currentMode
         }
 
-        val priorHistory = _uiState.value.messages
-            .filter { it.content.isNotBlank() }
-            .map { it.sender to it.content }
+        // Prevent stale history from another lesson from overriding current lesson context
+        val priorHistory = if (lessonChanged) {
+            emptyList()
+        } else {
+            _uiState.value.messages
+                .filter { it.content.isNotBlank() }
+                .map { it.sender to it.content }
+        }
 
         val enrichedContext = context.copy(
             currentAction = action,
@@ -143,6 +152,7 @@ class TutorOrchestrator(
         _uiState.value = _uiState.value.copy(
             currentMode = mappedMode,
             currentAction = action,
+            currentLessonId = context.lessonId,
             isQuizActive = nextQuizActive,
             lastSelectionHash = selectionHash,
             hintLevel = nextHintLevel,

@@ -193,4 +193,64 @@ class TutorOrchestratorTest {
         orchestrator.exitQuiz()
         assertEquals(false, orchestrator.uiState.value.isQuizActive)
     }
+
+    @Test
+    fun `lesson-aware context prevents stale lesson leak and missing-lesson hallucination`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        val engine = FakeInferenceEngine()
+        val orchestrator = TutorOrchestrator(engine, scope, dispatcher)
+
+        val lesson1 = AiTutorContext(
+            lessonId = "L01",
+            lessonTitle = "1. What is Python?",
+            moduleTitle = "Python Fundamentals",
+            theoryContent = "Python is a readable, high-level programming language.",
+            lessonExample = "print(\"Hello, PyMentor!\")\n# Comments start with #",
+            expectedOutput = "Hello, PyMentor!",
+            fullCode = "print(\"Hello, PyMentor!\")",
+            currentAction = AiAction.TEACH
+        )
+        orchestrator.runIdeAction(AiAction.TEACH, "Teach this lesson", lesson1)
+        scope.advanceUntilIdle()
+
+        val p1 = engine.lastPrompt!!
+        assertTrue(p1.contains("LESSON ID: L01"))
+        assertTrue(p1.contains("LESSON TITLE: 1. What is Python?"))
+        assertTrue(p1.contains("THEORY: Python is a readable"))
+        assertTrue(p1.contains("STRICT LESSON RELEVANCE RULE"))
+
+        // Switch to Lesson 2 -> Lesson 1 history must NOT leak into Lesson 2 prompt
+        val lesson2 = AiTutorContext(
+            lessonId = "L03",
+            lessonTitle = "3. Variables",
+            moduleTitle = "Python Fundamentals",
+            theoryContent = "A variable is a named label that stores a value in memory.",
+            lessonExample = "score = 100",
+            expectedOutput = "100",
+            fullCode = "score = 100",
+            currentAction = AiAction.TEACH
+        )
+        orchestrator.runIdeAction(AiAction.TEACH, "Teach this lesson", lesson2)
+        scope.advanceUntilIdle()
+
+        val p2 = engine.lastPrompt!!
+        assertTrue(p2.contains("LESSON ID: L03"))
+        assertTrue(p2.contains("LESSON TITLE: 3. Variables"))
+        assertTrue(!p2.contains("LESSON ID: L01"))
+        assertTrue(!p2.contains("What is Python?"))
+
+        // Missing lesson context -> must NOT invent a fake lesson
+        val standalone = AiTutorContext(
+            lessonId = null,
+            lessonTitle = null,
+            fullCode = "x = 5",
+            currentAction = AiAction.TEACH
+        )
+        orchestrator.runIdeAction(AiAction.TEACH, "Teach", standalone)
+        scope.advanceUntilIdle()
+        val p3 = engine.lastPrompt!!
+        assertTrue(p3.contains("LESSON ID: NONE"))
+        assertTrue(p3.contains("Do not invent a fake lesson title"))
+    }
 }

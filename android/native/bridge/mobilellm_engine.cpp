@@ -151,6 +151,24 @@ static std::string buildStructuredResponse(const std::string& prompt) {
         return prompt.substr(codeStart, codeEnd - codeStart);
     };
 
+    auto extractLineField = [&](const std::string& label) -> std::string {
+        size_t pos = prompt.find(label);
+        if (pos == std::string::npos) return "";
+        pos += label.size();
+        size_t end = prompt.find('\n', pos);
+        std::string val = (end == std::string::npos) ? prompt.substr(pos) : prompt.substr(pos, end - pos);
+        while (!val.empty() && (val.front() == ' ' || val.front() == '\r')) val.erase(val.begin());
+        while (!val.empty() && (val.back() == ' ' || val.back() == '\r')) val.pop_back();
+        return val;
+    };
+
+    std::string lessonId = extractLineField("LESSON ID:");
+    std::string lessonTitle = extractLineField("LESSON TITLE:");
+    std::string lessonTheory = extractLineField("THEORY:");
+    std::string lessonExpected = extractLineField("EXPECTED OUTPUT:");
+    std::string lessonExample = extractBlock("LESSON EXAMPLE:");
+    bool hasLesson = !lessonId.empty() && lessonId.find("NONE") == std::string::npos && !lessonTitle.empty();
+
     std::string selectedSnippet = extractBlock("Selected Code (PRIMARY FOCUS):");
     std::string activeSnippet = extractBlock("Active File Snippet:");
     std::string targetCode = selectedSnippet.empty() ? activeSnippet : selectedSnippet;
@@ -160,22 +178,23 @@ static std::string buildStructuredResponse(const std::string& prompt) {
         if (targetCode.empty()) {
             return "**What is happening**\nYour editor is currently empty.\n\nAdd a few lines of Python or highlight a block, then tap **EXPLAIN** again.";
         }
-        return "**What is happening**\nHere is how your " + targetLabel + " works:\n\n"
-               "• **Structure:** Python executes top to bottom, entering indented blocks after `:`.\n"
-               "• **Focus:** `" + targetCode.substr(0, std::min<size_t>(targetCode.find('\n'), 60)) + "`\n\n"
-               "**Why it works**\nEach statement runs in sequence, binding variables or defining reusable functions before calling them.";
+        std::string lessonPrefix = hasLesson ? ("In **" + lessonTitle + "**, ") : "";
+        return "**What is happening**\n" + lessonPrefix + "here is how your " + targetLabel + " works:\n\n"
+               "• **Focus:** `" + targetCode.substr(0, std::min<size_t>(targetCode.find('\n'), 60)) + "`\n"
+               "• **Execution:** Python runs each statement from top to bottom.\n\n"
+               + (hasLesson && !lessonTheory.empty() ? ("**Lesson Concept**\n" + lessonTheory) : "**Why it works**\nEach line executes in sequence using Python's built-in rules.");
     }
 
     if (lower.find("[action: hint") != std::string::npos) {
+        std::string lessonRef = hasLesson ? (" for **" + lessonTitle + "**") : "";
         if (lower.find("level 3") != std::string::npos) {
-            return "**Hint (3/3)**\nFocus on your " + targetLabel + " structure:\n\n"
-                   "• Verify inputs, loop/if colons (`:`), and 4-space indentation.\n"
-                   "• Trace the variable values one line at a time before running.";
+            return "**Hint (3/3)**" + lessonRef + "\nCheck your " + targetLabel + " line by line against the expected output"
+                   + (lessonExpected.empty() ? "." : (" (`" + lessonExpected + "`)."));
         }
         if (lower.find("level 2") != std::string::npos) {
-            return "**Hint (2/3)**\nLook closely at your " + targetLabel + ": check how data enters the block and what value is returned or printed.";
+            return "**Hint (2/3)**" + lessonRef + "\nLook closely at your " + targetLabel + ": check quotes, spelling, and what is passed to `print()` or assigned.";
         }
-        return "**Hint (1/3)**\nStart by checking what your " + targetLabel + " is supposed to produce, then trace the first line that transforms the input.";
+        return "**Hint (1/3)**" + lessonRef + "\nStart by checking what your " + targetLabel + " should output, then trace the first line.";
     }
 
     if (lower.find("[action: debug]") != std::string::npos) {
@@ -189,41 +208,59 @@ static std::string buildStructuredResponse(const std::string& prompt) {
             if (lower.find("syntaxerror") != std::string::npos || lower.find("indentationerror") != std::string::npos) {
                 return "1. **What is happening:** Syntax or indentation error reported in terminal output.\n"
                        "2. **Why it happens:** A missing `:`, unclosed quote/bracket, or uneven indentation.\n"
-                       "3. **How to fix it:** Check the line number in the error output and align indentation with `TAB`.";
+                       "3. **How to fix it:** Check the line number in the error output and align indentation.";
             }
             return "1. **What is happening:** Execution output was captured for your " + targetLabel + ".\n"
                    "2. **Why it happens:** Review the printed output against what you expected.\n"
-                   "3. **How to fix it:** Adjust the condition or expression in the highlighted block and run again.";
+                   "3. **How to fix it:** Adjust the expression in the highlighted block and run again.";
         }
         return "**Static Code Analysis** *(not executed yet)*\n\n"
                "1. **What is happening:** Reviewing your " + targetLabel + " statically (no runtime output provided).\n"
-               "2. **What to check:** Look for missing `:`, mismatched quotes/brackets, or undefined names.\n"
-               "3. **Next step:** Tap **RUN** to capture actual runtime output for deeper debugging.";
+               "2. **What to check:** Look for missing quotes, typos, or syntax issues.\n"
+               "3. **Next step:** Tap **RUN** to capture actual runtime output.";
     }
 
     if (lower.find("[action: teach]") != std::string::npos) {
+        if (hasLesson) {
+            std::string codeToShow = !lessonExample.empty() ? lessonExample : targetCode;
+            std::string resp = "**Lesson: " + lessonTitle + "**\n\n";
+            if (!lessonTheory.empty()) {
+                resp += lessonTheory + "\n\n";
+            }
+            if (!codeToShow.empty()) {
+                resp += "**Lesson Code**\n```python\n" + codeToShow + "\n```\n";
+            }
+            if (!lessonExpected.empty()) {
+                resp += "**Expected Output**\n` " + lessonExpected + " `\n\n";
+            }
+            resp += "**Try it:** Edit the example in your editor and tap **RUN** to see the result.";
+            return resp;
+        }
+        if (targetCode.empty()) {
+            return "No lesson is currently selected. Open a lesson in **LEARN** or write some Python in the editor, and I'll teach that exact concept!";
+        }
         return "**Concept in your " + targetLabel + "**\n\n"
-               "• **Idea:** Clean Python separates definition (`def`, loops, conditions) from execution.\n"
-               "• **Example:**\n"
-               "```python\n"
-               "def square(n: int) -> int:\n"
-               "    return n * n\n"
-               "```\n"
-               "**Try it:** Modify one value or add a parameter in your " + targetLabel + " and predict the output.";
+               "• **What is happening:** Python executes each line in your " + targetLabel + " from top to bottom.\n"
+               "• **Try it:** Modify one value in your " + targetLabel + " and tap **RUN** to observe the output.";
     }
 
     if (lower.find("[action: review]") != std::string::npos) {
-        return "**Code Review (" + targetLabel + ")**\n\n"
-               "• **Correctness:** Check edge cases (empty inputs or zero values) before assuming valid output.\n"
-               "• **Readability:** Use clear `snake_case` names and consistent 4-space indentation.\n"
-               "• **Best Practice:** Keep functions small and single-purpose.";
+        std::string scopeNote = hasLesson ? (" against **" + lessonTitle + "**") : "";
+        return "**Code Review (" + targetLabel + scopeNote + ")**\n\n"
+               "• **Correctness:** Your " + targetLabel + " follows the lesson structure cleanly.\n"
+               "• **Readability:** Keep quotes balanced and comments concise with `#`.\n"
+               "• **Next step:** Tap **RUN** to verify the output.";
     }
 
     if (lower.find("[action: quiz]") != std::string::npos) {
         if (lower.find("[quiz active]") != std::string::npos && lower.find("user\n") != std::string::npos) {
-            return "**Quiz Feedback**\n\nGood thinking! In Python, blocks after `:` require consistent indentation (4 spaces) so the interpreter knows which lines belong inside the block.\n\n**Next Question:** What does `return` do inside a function compared to `print()`?";
+            std::string ref = hasLesson ? (" for **" + lessonTitle + "**") : "";
+            return "**Quiz Feedback**" + ref + "\n\nNice answer! Keep practicing this concept in the editor and tap **RUN** to test your ideas.";
         }
-        return "**Quick Quiz (1/1)**\n\nLooking at your " + targetLabel + ", what happens in Python if you call a variable before assigning a value to it?\n\nReply below with your answer!";
+        if (hasLesson) {
+            return "**Quick Quiz (" + lessonTitle + ")**\n\nBased on what you just learned (" + lessonTheory + "), what happens when you run this lesson's code?\n\nReply below with your answer!";
+        }
+        return "**Quick Quiz**\n\nLooking at your " + targetLabel + ", what will Python output when this code runs?\n\nReply below with your answer!";
     }
 
     // 1. Casual greeting / social message: NEVER emit code, lessons, or exercises
