@@ -179,9 +179,26 @@ object CertificateRenderer {
         canvas.drawText("CERTIFICATE ID", 300f * scaleX, footerYLabel, metaLabelPaint)
         canvas.drawText(certificate.certificateCode, 300f * scaleX, footerYVal, metaValuePaint)
 
-        // Right: Issuer (locally issued by CodeSec / PyMentor)
-        canvas.drawText("ISSUED BY", 610f * scaleX, footerYLabel, metaLabelPaint)
-        canvas.drawText("CodeSec • PyMentor AI", 610f * scaleX, footerYVal, metaValuePaint)
+        // Right: Founder Signature & Issuer
+        val sigAsset = if (isLight) "certificates/founder_signature_dark.png" else "certificates/founder_signature_light.png"
+        val sigBmp = runCatching {
+            context.assets.open(sigAsset).use { BitmapFactory.decodeStream(it) }
+        }.getOrNull()
+        if (sigBmp != null) {
+            val sigW = 92f * scaleX
+            val sigH = sigW * (sigBmp.height.toFloat() / sigBmp.width.toFloat().coerceAtLeast(1f))
+            val sigLeft = (610f * scaleX).toInt()
+            val sigTop = (432f * scaleX).toInt()
+            canvas.drawBitmap(
+                sigBmp,
+                null,
+                Rect(sigLeft, sigTop, sigLeft + sigW.toInt(), sigTop + sigH.toInt()),
+                Paint(Paint.FILTER_BITMAP_FLAG)
+            )
+            sigBmp.recycle()
+        }
+        canvas.drawLine(606f * scaleX, 492f * scaleX, 756f * scaleX, 492f * scaleX, metaLabelPaint)
+        canvas.drawText("FOUNDER • CODESEC", 610f * scaleX, 506f * scaleX, metaLabelPaint)
 
         // Bottom note
         val notePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
