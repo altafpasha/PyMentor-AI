@@ -87,6 +87,7 @@ import com.pymentor.ai.ui.screens.ide.MobileIdeScreen
 import com.pymentor.ai.ui.screens.learn.CurriculumScreen
 import com.pymentor.ai.ui.screens.models.ModelCatalogScreen
 import com.pymentor.ai.ui.screens.models.VoiceModelsScreen
+import com.pymentor.ai.ui.screens.onboarding.OnboardingFlowScreen
 import com.pymentor.ai.ui.screens.projects.ProjectListScreen
 import com.pymentor.ai.ui.screens.settings.SettingsScreen
 import com.pymentor.ai.ui.screens.tasks.TaskWorkspaceScreen
@@ -820,6 +821,8 @@ fun MainAppScaffold() {
         engineState = engineState,
         isVoiceSupported = voiceState.isRecognitionAvailable,
         voiceEnabled = prefs.voiceEnabled,
+        showUnlockVoiceCard = !prefs.unlockVoiceBannerDismissed &&
+            !VoiceModelCatalog.sttModels.any { voiceDownloadManager.isModelInstalled(it) },
         proactiveMessage = if (prefs.proactiveSuggestions) proactiveMessage else null
     )
 
@@ -841,12 +844,16 @@ fun MainAppScaffold() {
     ) {
         val useRail = maxWidth >= 600.dp
         val isImeVisible = WindowInsets.isImeVisible
+        val showNavChrome = isStateRestored &&
+            currentRoute != Screen.Onboarding.route &&
+            currentRoute != Screen.Voice.route &&
+            currentRoute != Screen.VoiceModels.route
 
         Scaffold(
             containerColor = PyBackground,
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
-                if (!useRail && !isImeVisible) {
+                if (showNavChrome && !useRail && !isImeVisible) {
                     NavigationBar(
                         containerColor = PyBackgroundSecondary,
                         contentColor = PyTextPrimary,
@@ -886,7 +893,7 @@ fun MainAppScaffold() {
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (useRail) {
+                if (showNavChrome && useRail) {
                     NavigationRail(
                         containerColor = PyBackgroundSecondary,
                         contentColor = PyTextPrimary,
@@ -919,9 +926,19 @@ fun MainAppScaffold() {
                     }
                 }
 
-                NavHost(
+                if (!isStateRestored) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(PyBackground),
+                        contentAlignment = androidx.compose.ui.Alignment.Center
+                    ) {
+                        com.pymentor.ai.ui.components.PyMentorLogoMark(size = 56.dp)
+                    }
+                } else NavHost(
                     navController = navController,
-                    startDestination = Screen.Home.route,
+                    startDestination = if (prefs.onboardingCompleted) Screen.Home.route else Screen.Onboarding.route,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
@@ -981,7 +998,94 @@ fun MainAppScaffold() {
                                     audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 }
                             },
-                            onDismissProactive = { proactiveMessage = null }
+                            onDismissProactive = { proactiveMessage = null },
+                            onOpenVoiceModels = { navigateTo(Screen.VoiceModels.route) },
+                            onDismissUnlockVoice = {
+                                scope.launch {
+                                    prefsStore.updateSettings { it.copy(unlockVoiceBannerDismissed = true) }
+                                }
+                            }
+                        )
+                    }
+                    composable(Screen.Onboarding.route) {
+                        val profile = deviceProfile
+                        val recs = remember(profile) {
+                            if (profile != null) RecommendationEngine.rankRecommendations(profile, catalogModels)
+                            else emptyList()
+                        }
+                        OnboardingFlowScreen(
+                            prefs = prefs,
+                            llmRecommendations = recs,
+                            llmProgressMap = downloadProgressMap,
+                            installedLlmIds = installedModelIds,
+                            activeLlmId = activeModelId,
+                            voiceDownloadManager = voiceDownloadManager,
+                            availableStorageBytes = storageManager.getAvailableStorageBytes(),
+                            onDownloadLlm = { model -> downloadManager.startDownload(model, scope) },
+                            onPauseLlm = { id -> downloadManager.pauseDownload(id) },
+                            onCancelLlm = { id -> downloadManager.cancelDownload(id) },
+                            onActivateLlm = { model ->
+                                scope.launch {
+                                    inferenceEngine.initialize()
+                                    val modelFile = storageManager.getModelFile("${model.id}.gguf")
+                                    val res = inferenceEngine.loadModel(modelFile.absolutePath, model.default_context_length)
+                                    if (res.isSuccess) {
+                                        activeModelId = model.id
+                                        activeModelName = model.name
+                                        prefsStore.setSelectedModel(model.id, model.name)
+                                    }
+                                }
+                            },
+                            onDownloadVoiceModel = { spec -> voiceDownloadManager.startDownload(spec, scope) },
+                            onPauseVoiceModel = { id -> voiceDownloadManager.pauseDownload(id) },
+                            onCancelVoiceModel = { id -> voiceDownloadManager.cancelDownload(id) },
+                            onDeleteVoiceModel = { id -> voiceDownloadManager.deleteModel(id) },
+                            onActivateVoiceModel = { spec ->
+                                scope.launch {
+                                    prefsStore.updateSettings {
+                                        if (spec.type == com.pymentor.ai.voice.api.VoiceModelType.STT) {
+                                            it.copy(selectedSttModelId = spec.id)
+                                        } else {
+                                            it.copy(selectedTtsModelId = spec.id)
+                                        }
+                                    }
+                                }
+                            },
+                            onUpdatePrefs = { transform ->
+                                scope.launch { prefsStore.updateSettings(transform) }
+                            },
+                            onCompleteOnboarding = { skill, goal, dailyMins ->
+                                scope.launch {
+                                    prefsStore.updateSettings {
+                                        it.copy(
+                                            skillLevel = skill,
+                                            learningGoal = goal,
+                                            dailyGoalMinutes = dailyMins,
+                                            onboardingCompleted = true
+                                        )
+                                    }
+                                    val curMod = curriculumLevels.firstOrNull { lvl ->
+                                        lvl.lessons.any { it.id == currentLessonId }
+                                    } ?: curriculumLevels.first()
+                                    val curLes = OfflineCurriculum.allLessons.firstOrNull { it.id == currentLessonId }
+                                        ?: OfflineCurriculum.allLessons.first()
+                                    dailyMissions = withContext(Dispatchers.IO) {
+                                        missionRepo.getOrGenerateTodayMissions(
+                                            completedLessonCount = completedLessonIds.size,
+                                            totalLessonsCount = OfflineCurriculum.allLessons.size,
+                                            completedTaskCount = completedTaskIds.size,
+                                            totalTasksCount = allTasks.size,
+                                            currentModuleTitle = curMod.title,
+                                            currentLessonTitle = curLes.title,
+                                            skillLevel = skill
+                                        )
+                                    }
+                                    navController.navigate(Screen.Home.route) {
+                                        popUpTo(Screen.Onboarding.route) { inclusive = true }
+                                        launchSingleTop = true
+                                    }
+                                }
+                            }
                         )
                     }
                     composable(Screen.Learn.route) {
@@ -1409,7 +1513,12 @@ fun MainAppScaffold() {
                                     voiceDownloadManager.deleteModel(m.id)
                                 }
                             },
-                            onOpenDeviceProfile = { navigateTo(Screen.DeviceProfile.route) }
+                            onOpenDeviceProfile = { navigateTo(Screen.DeviceProfile.route) },
+                            onReopenOnboarding = {
+                                navController.navigate(Screen.Onboarding.route) {
+                                    launchSingleTop = true
+                                }
+                            }
                         )
                     }
                     composable(Screen.Voice.route) {

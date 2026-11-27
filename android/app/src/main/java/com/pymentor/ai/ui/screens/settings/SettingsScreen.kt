@@ -47,6 +47,7 @@ fun SettingsScreen(
     onOpenModels: () -> Unit,
     onOpenVoiceModels: () -> Unit = {},
     onDeleteVoiceData: () -> Unit = {},
+    onReopenOnboarding: () -> Unit = {},
     onOpenDeviceProfile: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -521,6 +522,13 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                PyButton(
+                    text = "Reopen Setup Guide",
+                    onClick = onReopenOnboarding,
+                    isPrimary = false,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             Spacer(modifier = Modifier.height(16.dp))

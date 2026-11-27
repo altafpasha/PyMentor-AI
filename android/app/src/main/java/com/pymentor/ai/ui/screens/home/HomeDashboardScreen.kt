@@ -60,6 +60,7 @@ data class HomeDashboardState(
     val engineState: EngineState = EngineState.Unloaded,
     val isVoiceSupported: Boolean = false,
     val voiceEnabled: Boolean = true,
+    val showUnlockVoiceCard: Boolean = false,
     val proactiveMessage: String? = null
 )
 
@@ -72,6 +73,8 @@ fun HomeDashboardScreen(
     onOpenMission: (DailyMissionEntity) -> Unit,
     onOpenAiVoice: () -> Unit,
     onDismissProactive: () -> Unit = {},
+    onOpenVoiceModels: () -> Unit = {},
+    onDismissUnlockVoice: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val greeting = remember {
@@ -130,6 +133,13 @@ fun HomeDashboardScreen(
             onOpenChat = { onNavigate(Screen.AI.route) },
             onStartVoice = onOpenAiVoice
         )
+
+        if (state.showUnlockVoiceCard) {
+            UnlockVoiceBanner(
+                onDownloadModels = onOpenVoiceModels,
+                onDismiss = onDismissUnlockVoice
+            )
+        }
 
         // F. Recommended Next Activity (Exactly 1 clear recommendation)
         state.recommendation?.let { rec ->
@@ -321,7 +331,7 @@ private fun ContinueLearningCard(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = if (state.hasStartedLearning) "Lesson Step: $stepLabel (${stepIndex + 1}/${state.totalLessonSteps})" else "Ready to begin",
+                text = if (state.hasStartedLearning) "Lesson Step: $stepLabel (${stepIndex + 1}/${state.totalLessonSteps})" else "Start your Python journey.",
                 style = PyTypography.labelSmall,
                 color = PyTextSecondary
             )
@@ -345,7 +355,7 @@ private fun ContinueLearningCard(
         Spacer(modifier = Modifier.height(14.dp))
 
         PyButton(
-            text = if (state.hasStartedLearning) "Continue Learning" else "Start Learning",
+            text = if (state.hasStartedLearning) "Continue Learning" else "START YOUR FIRST LESSON",
             onClick = onContinue,
             icon = Icons.Default.PlayArrow,
             modifier = Modifier.fillMaxWidth()
@@ -679,6 +689,33 @@ private fun RecommendedActivityCard(
             onClick = onAction,
             isPrimary = false
         )
+    }
+}
+
+@Composable
+private fun UnlockVoiceBanner(
+    onDownloadModels: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(PyCardBackground)
+            .border(1.dp, PySurfaceBorder, RoundedCornerShape(12.dp))
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(Icons.Default.RecordVoiceOver, contentDescription = null, tint = PyAccentText, modifier = Modifier.size(20.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Unlock AI Voice", style = PyTypography.titleMedium, color = PyTextPrimary)
+            Text("Download offline speech models to talk with JARVIS.", style = PyTypography.bodyMedium, color = PyTextSecondary)
+        }
+        PyButton(text = "Download models", onClick = onDownloadModels, isPrimary = false)
+        IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+            Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = PyTextMuted, modifier = Modifier.size(15.dp))
+        }
     }
 }
 

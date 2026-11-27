@@ -73,7 +73,10 @@ data class UserPreferencesSnapshot(
     val textScale: Float = 1.0f,
     // Notifications
     val missionRemindersEnabled: Boolean = true,
-    val streakRemindersEnabled: Boolean = true
+    val streakRemindersEnabled: Boolean = true,
+    // Onboarding
+    val onboardingCompleted: Boolean = false,
+    val unlockVoiceBannerDismissed: Boolean = false
 )
 
 class UserPreferencesStore(private val context: Context) {
@@ -135,6 +138,9 @@ class UserPreferencesStore(private val context: Context) {
 
         val MISSION_REMINDERS = booleanPreferencesKey("mission_reminders_enabled")
         val STREAK_REMINDERS = booleanPreferencesKey("streak_reminders_enabled")
+
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val UNLOCK_VOICE_DISMISSED = booleanPreferencesKey("unlock_voice_banner_dismissed")
     }
 
     val preferencesFlow: Flow<UserPreferencesSnapshot> = context.pyMentorDataStore.data.map { prefs ->
@@ -189,7 +195,9 @@ class UserPreferencesStore(private val context: Context) {
             accentColorKey = prefs[Keys.ACCENT_COLOR_KEY] ?: "ORANGE",
             textScale = prefs[Keys.TEXT_SCALE] ?: 1.0f,
             missionRemindersEnabled = prefs[Keys.MISSION_REMINDERS] ?: true,
-            streakRemindersEnabled = prefs[Keys.STREAK_REMINDERS] ?: true
+            streakRemindersEnabled = prefs[Keys.STREAK_REMINDERS] ?: true,
+            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
+            unlockVoiceBannerDismissed = prefs[Keys.UNLOCK_VOICE_DISMISSED] ?: false
         )
     }
 
@@ -241,6 +249,8 @@ class UserPreferencesStore(private val context: Context) {
             prefs[Keys.TEXT_SCALE] = next.textScale
             prefs[Keys.MISSION_REMINDERS] = next.missionRemindersEnabled
             prefs[Keys.STREAK_REMINDERS] = next.streakRemindersEnabled
+            prefs[Keys.ONBOARDING_COMPLETED] = next.onboardingCompleted
+            prefs[Keys.UNLOCK_VOICE_DISMISSED] = next.unlockVoiceBannerDismissed
         }
     }
 
