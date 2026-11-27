@@ -1234,10 +1234,11 @@ fun MainAppScaffold() {
                             onUpdatePrefs = { transform ->
                                 scope.launch { prefsStore.updateSettings(transform) }
                             },
-                            onCompleteOnboarding = { skill, goal, dailyMins ->
+                            onCompleteOnboarding = { studentName, skill, goal, dailyMins ->
                                 scope.launch {
                                     prefsStore.updateSettings {
                                         it.copy(
+                                            userName = studentName.ifBlank { it.userName },
                                             skillLevel = skill,
                                             learningGoal = goal,
                                             dailyGoalMinutes = dailyMins,

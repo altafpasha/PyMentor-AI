@@ -486,8 +486,8 @@ fun TutorChatScreen(
                     .weight(1f)
                     .heightIn(min = 38.dp, max = 110.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(PyCardBackground)
-                    .border(1.dp, PySurfaceBorder, RoundedCornerShape(10.dp))
+                    .background(PyInputBackground)
+                    .border(1.dp, PyInputBorder, RoundedCornerShape(10.dp))
                     .padding(horizontal = 12.dp, vertical = 9.dp),
                 contentAlignment = Alignment.CenterStart
             ) {

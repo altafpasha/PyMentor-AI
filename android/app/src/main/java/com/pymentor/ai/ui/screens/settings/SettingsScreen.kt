@@ -28,6 +28,7 @@ import com.pymentor.ai.core.common.Formatters
 import com.pymentor.ai.core.storage.UserPreferencesSnapshot
 import com.pymentor.ai.ui.components.PyBadge
 import com.pymentor.ai.ui.components.PyButton
+import com.pymentor.ai.ui.components.pyOutlinedTextFieldColors
 import com.pymentor.ai.ui.theme.*
 
 @Composable
@@ -121,6 +122,7 @@ fun SettingsScreen(
                         onUpdatePrefs { p -> p.copy(userName = it) }
                     },
                     label = { Text("Your Name") },
+                    colors = pyOutlinedTextFieldColors(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -144,6 +146,7 @@ fun SettingsScreen(
                         onUpdatePrefs { p -> p.copy(learningGoal = it) }
                     },
                     label = { Text("Learning Goal") },
+                    colors = pyOutlinedTextFieldColors(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

@@ -194,6 +194,8 @@ fun PyButton(
         else -> null
     }
 
+    val effectiveContentColor = if (enabled) contentColor else PyDisabledText
+
     Button(
         onClick = onClick,
         modifier = modifier.heightIn(min = 44.dp),
@@ -209,11 +211,17 @@ fun PyButton(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
     ) {
         if (icon != null) {
-            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(16.dp))
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = effectiveContentColor,
+                modifier = Modifier.size(16.dp)
+            )
             Spacer(modifier = Modifier.width(8.dp))
         }
         Text(
             text = text.uppercase(),
+            color = effectiveContentColor,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.SemiBold,
             fontSize = 12.sp,
@@ -223,6 +231,24 @@ fun PyButton(
         )
     }
 }
+
+@Composable
+fun pyOutlinedTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = PyTextPrimary,
+    unfocusedTextColor = PyTextPrimary,
+    disabledTextColor = PyDisabledText,
+    focusedContainerColor = PyInputBackground,
+    unfocusedContainerColor = PyInputBackground,
+    disabledContainerColor = PyDisabledBackground,
+    focusedBorderColor = PySignalOrange,
+    unfocusedBorderColor = PyInputBorder,
+    disabledBorderColor = PyDisabledBorder,
+    focusedLabelColor = PyAccentText,
+    unfocusedLabelColor = PyTextSecondary,
+    focusedPlaceholderColor = PyTextMuted,
+    unfocusedPlaceholderColor = PyTextMuted,
+    cursorColor = PySignalOrange
+)
 
 /**
  * Compact uppercase monospace status badge.

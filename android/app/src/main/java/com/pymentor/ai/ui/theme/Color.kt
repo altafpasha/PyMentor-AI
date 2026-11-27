@@ -27,6 +27,10 @@ var PyDivider by mutableStateOf(Color(0xFF303030))
     private set
 var PyTerminalSurface by mutableStateOf(Color(0xFF101010))
     private set
+var PyInputBackground by mutableStateOf(Color(0xFF242424))
+    private set
+var PyInputBorder by mutableStateOf(Color(0xFF3A3A3A))
+    private set
 
 // Accents (Signal Orange default)
 var PySignalOrange by mutableStateOf(Color(0xFFFF633E))
@@ -129,6 +133,8 @@ fun applyPyMentorPalette(isDark: Boolean, accentKey: String) {
         PySurfaceBorderSubtle = Color(0xFF303030)
         PyDivider = Color(0xFF303030)
         PyTerminalSurface = Color(0xFF101010)
+        PyInputBackground = Color(0xFF242424)
+        PyInputBorder = Color(0xFF424242)
         PyDisabledBackground = Color(0xFF2A2A2A)
         PyDisabledText = Color(0xFF9A9A9A)
         PyDisabledBorder = Color(0xFF424242)
@@ -147,20 +153,17 @@ fun applyPyMentorPalette(isDark: Boolean, accentKey: String) {
         PySyntaxOperator = Color(0xFFF5F5F5)
     } else {
         val (accent, accentText, mutedAccent, container) = when (key) {
-            "AMBER" -> listOf(Color(0xFFD97706), Color(0xFF9A4E00), Color(0xFFB45309), Color(0xFFFFF4E5))
+            "AMBER" -> listOf(Color(0xFFB45309), Color(0xFF9A4E00), Color(0xFFB45309), Color(0xFFFFF4E5))
             "BLUE" -> listOf(Color(0xFF0369A1), Color(0xFF035E91), Color(0xFF0369A1), Color(0xFFE8F5FE))
             "GREEN" -> listOf(Color(0xFF15803D), Color(0xFF145E2F), Color(0xFF166534), Color(0xFFE9F8EE))
-            else -> listOf(Color(0xFFFF5A36), Color(0xFFC83F20), Color(0xFFC83F20), Color(0xFFFFF0E9))
+            else -> listOf(Color(0xFFD4401E), Color(0xFFC83F20), Color(0xFFC83F20), Color(0xFFFFF0E9))
         }
         PySignalOrange = accent
         PySoftAmber = accentText // Contrast-safe on light surfaces
         PyMutedOrange = mutedAccent
         PyAccentText = accentText
         PyAccentContainer = container
-        PyOnAccent = when (key) {
-            "BLUE", "GREEN" -> Color.White
-            else -> Color(0xFF171717)
-        }
+        PyOnAccent = Color.White
         PyDotAccent = accent
         PySyntaxKeyword = accentText
         PySyntaxFunction = Color(0xFF9A4E00)
@@ -168,17 +171,19 @@ fun applyPyMentorPalette(isDark: Boolean, accentKey: String) {
         PyBackground = Color(0xFFF5F5F2)
         PyBackgroundSecondary = Color(0xFFECECE8)
         PyCardBackground = Color(0xFFFFFFFF)
-        PyCardElevated = Color(0xFFFFFFFF)
-        PySurfaceBorder = Color(0xFFD7D7D2)
+        PyCardElevated = Color(0xFFF0F0EC)
+        PySurfaceBorder = Color(0xFFDADADA)
         PySurfaceBorderSubtle = Color(0xFFE4E4DF)
         PyDivider = Color(0xFFE4E4DF)
         PyTerminalSurface = Color(0xFFF0F0EC)
+        PyInputBackground = Color(0xFFFFFFFF)
+        PyInputBorder = Color(0xFFC8C8C8)
         PyDisabledBackground = Color(0xFFE8E8E4)
-        PyDisabledText = Color(0xFF737373)
-        PyDisabledBorder = Color(0xFFD0D0CA)
-        PyTextPrimary = Color(0xFF171717)
-        PyTextSecondary = Color(0xFF555555)
-        PyTextMuted = Color(0xFF737373)
+        PyDisabledText = Color(0xFF757575)
+        PyDisabledBorder = Color(0xFFC8C8C8)
+        PyTextPrimary = Color(0xFF1C1C1C)
+        PyTextSecondary = Color(0xFF5F6368)
+        PyTextMuted = Color(0xFF757575)
         PyStatusSuccess = Color(0xFF1E6B28)
         PyStatusWarning = Color(0xFFA65600)
         PyStatusError = Color(0xFFC62828)

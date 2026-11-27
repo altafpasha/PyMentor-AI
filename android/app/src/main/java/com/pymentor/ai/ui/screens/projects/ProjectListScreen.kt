@@ -182,6 +182,7 @@ fun NewProjectModal(
                     onValueChange = { projectName = it },
                     label = { Text("PROJECT NAME") },
                     placeholder = { Text("e.g. My Calculator") },
+                    colors = pyOutlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(12.dp))

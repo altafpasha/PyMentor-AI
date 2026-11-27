@@ -325,6 +325,7 @@ fun MobileIdeScreen(
                     value = state.searchQuery,
                     onValueChange = onSearchQueryChange,
                     placeholder = { Text("Find...", fontSize = 11.sp, color = PyTextMuted) },
+                    colors = pyOutlinedTextFieldColors(),
                     singleLine = true,
                     textStyle = PyCodeStyle.copy(fontSize = 12.sp),
                     modifier = Modifier.weight(1f)
@@ -333,6 +334,7 @@ fun MobileIdeScreen(
                     value = state.replaceQuery,
                     onValueChange = onReplaceQueryChange,
                     placeholder = { Text("Replace...", fontSize = 11.sp, color = PyTextMuted) },
+                    colors = pyOutlinedTextFieldColors(),
                     singleLine = true,
                     textStyle = PyCodeStyle.copy(fontSize = 12.sp),
                     modifier = Modifier.weight(1f)

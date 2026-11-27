@@ -1,11 +1,14 @@
 package com.pymentor.ai.ui.screens.onboarding
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -20,13 +23,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pymentor.ai.cert.CertificateRenderer
 import com.pymentor.ai.core.common.Formatters
+import com.pymentor.ai.core.model.Certificate
+import com.pymentor.ai.core.model.CertificationLevel
 import com.pymentor.ai.core.model.ModelInfo
 import com.pymentor.ai.core.model.ModelRecommendation
 import com.pymentor.ai.core.storage.UserPreferencesSnapshot
@@ -35,6 +44,9 @@ import com.pymentor.ai.modelmanager.DownloadStatus
 import com.pymentor.ai.ui.components.PyBadge
 import com.pymentor.ai.ui.components.PyButton
 import com.pymentor.ai.ui.components.PyMentorLogoMark
+import com.pymentor.ai.ui.components.pyOutlinedTextFieldColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.pymentor.ai.ui.theme.*
 import com.pymentor.ai.voice.api.VoiceModelInstallStatus
 import com.pymentor.ai.voice.api.VoiceModelSpec
@@ -61,13 +73,16 @@ fun OnboardingFlowScreen(
     onDeleteVoiceModel: (String) -> Unit,
     onActivateVoiceModel: (VoiceModelSpec) -> Unit,
     onUpdatePrefs: ((UserPreferencesSnapshot) -> UserPreferencesSnapshot) -> Unit,
-    onCompleteOnboarding: (skillLevel: String, learningGoal: String, dailyGoalMinutes: Int) -> Unit,
+    onCompleteOnboarding: (studentName: String, skillLevel: String, learningGoal: String, dailyGoalMinutes: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val totalSteps = 6
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { totalSteps })
     val coroutineScope = rememberCoroutineScope()
 
+    var studentName by remember(prefs.userName) {
+        mutableStateOf(prefs.userName)
+    }
     var selectedSkill by remember(prefs.skillLevel) {
         mutableStateOf(prefs.skillLevel.ifBlank { "Beginner" })
     }
@@ -215,9 +230,14 @@ fun OnboardingFlowScreen(
                 )
 
                 4 -> PersonalizeLearningStep(
+                    studentName = studentName,
                     selectedSkill = selectedSkill,
                     selectedGoal = selectedGoal,
                     selectedDailyMinutes = selectedDailyMinutes,
+                    onNameChange = {
+                        studentName = it
+                        onUpdatePrefs { p -> p.copy(userName = it) }
+                    },
                     onSelectSkill = {
                         selectedSkill = it
                         onUpdatePrefs { p -> p.copy(skillLevel = it) }
@@ -234,6 +254,7 @@ fun OnboardingFlowScreen(
                 )
 
                 5 -> ReadyToLearnStep(
+                    studentName = studentName,
                     skillLevel = selectedSkill,
                     learningGoal = selectedGoal,
                     dailyMinutes = selectedDailyMinutes,
@@ -241,7 +262,7 @@ fun OnboardingFlowScreen(
                     isSttInstalled = sttInstalled,
                     isTtsInstalled = ttsInstalled,
                     onStartLearning = {
-                        onCompleteOnboarding(selectedSkill, selectedGoal, selectedDailyMinutes)
+                        onCompleteOnboarding(studentName.trim(), selectedSkill, selectedGoal, selectedDailyMinutes)
                     }
                 )
             }
@@ -388,7 +409,9 @@ private fun HowItWorksStep(onContinue: () -> Unit) {
             WorkflowStepCard("2. PRACTICE", "Test what you learned.", "Complete quizzes, exercises, and coding challenges.")
             WorkflowStepCard("3. CODE", "Write real Python.", "Use the built-in Python IDE to write and execute code directly on your phone.")
             WorkflowStepCard("4. AI MENTOR", "Never get stuck alone.", "Ask the AI mentor to explain code, give hints, debug errors, and teach concepts.")
-            WorkflowStepCard("5. MASTER", "Build your skills every day.", "Complete missions, improve your knowledge, and track your progress.")
+            WorkflowStepCard("5. MASTER", "Build your skills every day.", "Complete missions, pass assessments, and earn CodeSec Python certificates.")
+
+            DemoCertificatesShowcase()
         }
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -397,6 +420,98 @@ private fun HowItWorksStep(onContinue: () -> Unit) {
             onClick = onContinue,
             modifier = Modifier.fillMaxWidth()
         )
+    }
+}
+
+@Composable
+private fun DemoCertificatesShowcase() {
+    val context = LocalContext.current
+    val demoCerts = remember {
+        listOf(
+            Certificate(
+                id = "demo_beg",
+                certificateCode = "CODESEC-PY-BEG-2026-DEMO01",
+                userId = "demo",
+                studentName = "Your Name",
+                level = CertificationLevel.PYTHON_BEGINNER,
+                issueDate = System.currentTimeMillis(),
+                finalScore = 92,
+                completedLessons = 18,
+                completedTasks = 12,
+                completedProjects = 1
+            ),
+            Certificate(
+                id = "demo_int",
+                certificateCode = "CODESEC-PY-INT-2026-DEMO02",
+                userId = "demo",
+                studentName = "Your Name",
+                level = CertificationLevel.PYTHON_INTERMEDIATE,
+                issueDate = System.currentTimeMillis(),
+                finalScore = 90,
+                completedLessons = 10,
+                completedTasks = 10,
+                completedProjects = 2
+            ),
+            Certificate(
+                id = "demo_adv",
+                certificateCode = "CODESEC-PY-ADV-2026-DEMO03",
+                userId = "demo",
+                studentName = "Your Name",
+                level = CertificationLevel.PYTHON_ADVANCED,
+                issueDate = System.currentTimeMillis(),
+                finalScore = 95,
+                completedLessons = 9,
+                completedTasks = 8,
+                completedProjects = 3
+            )
+        )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "CODESEC CERTIFICATES YOU CAN EARN",
+            style = PySectionHeaderStyle,
+            color = PyAccentText
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(demoCerts, key = { it.id }) { cert ->
+                var bmp by remember(cert.id) { mutableStateOf<android.graphics.Bitmap?>(null) }
+                LaunchedEffect(cert.id) {
+                    bmp = withContext(Dispatchers.IO) {
+                        CertificateRenderer.renderPreviewBitmap(context, cert, width = 842, height = 595)
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .width(230.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PyCardBackground)
+                        .border(1.dp, PySurfaceBorder, RoundedCornerShape(10.dp))
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    bmp?.let { b ->
+                        Image(
+                            bitmap = b.asImageBitmap(),
+                            contentDescription = "${cert.level.title} sample",
+                            contentScale = ContentScale.FillWidth,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(842f / 595f)
+                                .clip(RoundedCornerShape(6.dp))
+                                .border(1.dp, PySurfaceBorderSubtle, RoundedCornerShape(6.dp))
+                        )
+                    }
+                    Text(
+                        text = cert.level.title,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PyTextPrimary
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -876,9 +991,11 @@ private fun OnboardingLlmCard(
 
 @Composable
 private fun PersonalizeLearningStep(
+    studentName: String,
     selectedSkill: String,
     selectedGoal: String,
     selectedDailyMinutes: Int,
+    onNameChange: (String) -> Unit,
     onSelectSkill: (String) -> Unit,
     onSelectGoal: (String) -> Unit,
     onSelectDailyMinutes: (Int) -> Unit,
@@ -904,9 +1021,21 @@ private fun PersonalizeLearningStep(
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("Personalize Your Learning", style = PyTypography.headlineMedium, color = PyTextPrimary)
             Text(
-                "Choose your starting point. You can change these anytime in Settings.",
+                "Add your name for certificates and choose your starting point. You can change these anytime in Settings.",
                 style = PyTypography.bodyMedium,
                 color = PyTextSecondary
+            )
+
+            // Student Name
+            Text("YOUR NAME (FOR CERTIFICATES)", style = PySectionHeaderStyle, color = PyAccentText)
+            OutlinedTextField(
+                value = studentName,
+                onValueChange = onNameChange,
+                label = { Text("Full Name") },
+                placeholder = { Text("Enter your name") },
+                colors = pyOutlinedTextFieldColors(),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
             )
 
             // Skill Level
@@ -999,6 +1128,7 @@ private fun SelectionTile(label: String, selected: Boolean, onClick: () -> Unit)
 
 @Composable
 private fun ReadyToLearnStep(
+    studentName: String,
     skillLevel: String,
     learningGoal: String,
     dailyMinutes: Int,
@@ -1065,6 +1195,7 @@ private fun ReadyToLearnStep(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text("YOUR SETUP", style = PySectionHeaderStyle, color = PyAccentText)
+                StorageRow("Student name", studentName.ifBlank { "Not set (add later in Settings)" })
                 StorageRow("Skill level", skillLevel)
                 StorageRow("Learning goal", learningGoal)
                 StorageRow("Daily goal", "$dailyMinutes minutes")
