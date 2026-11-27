@@ -28,6 +28,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -84,10 +86,18 @@ fun TaskWorkspaceScreen(
 ) {
     val isPassed = evaluationResult?.isPassed == true
     val clipboard = LocalClipboardManager.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val outerScrollState = rememberScrollState()
     val editorFocusRequester = remember { FocusRequester() }
     val editorBringIntoViewRequester = remember { BringIntoViewRequester() }
     val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(evaluationResult) {
+        if (evaluationResult != null) {
+            outerScrollState.animateScrollTo(outerScrollState.maxValue)
+        }
+    }
 
     var codeTfv by remember(task.id) { mutableStateOf(TextFieldValue(userCode)) }
     LaunchedEffect(userCode) {
@@ -276,19 +286,34 @@ fun TaskWorkspaceScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "SOLUTION.PY · LN $cursorLine",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = PyTextSecondary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "SOLUTION.PY · LN $cursorLine",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PyTextSecondary
+                        )
+                        if (evaluationResult != null) {
+                            PyBadge(
+                                text = if (evaluationResult.isPassed) "PASSED +${evaluationResult.earnedXp} XP" else "FAILED",
+                                color = if (evaluationResult.isPassed) PyStatusSuccess else PyStatusError
+                            )
+                        }
+                    }
                     if (isImeVisible) {
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(5.dp))
                                 .background(PySignalOrange)
-                                .clickable(enabled = !isRunningTests) { onRunTests() }
+                                .clickable(enabled = !isRunningTests) {
+                                    focusManager.clearFocus()
+                                    keyboardController?.hide()
+                                    onRunTests()
+                                }
                                 .padding(horizontal = 8.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -401,17 +426,49 @@ fun TaskWorkspaceScreen(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (evaluationResult.isPassed) "PASSED (+${evaluationResult.earnedXp} XP)" else "FAILED",
+                            text = if (evaluationResult.isPassed) {
+                                "TASK COMPLETED! (+${evaluationResult.earnedXp} XP)"
+                            } else {
+                                "TESTS FAILED"
+                            },
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (evaluationResult.isPassed) PyStatusSuccess else PyStatusError
                         )
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = evaluationResult.feedbackMessage,
                             style = PyTypography.bodyMedium,
                             color = PyTextPrimary
                         )
+                        if (evaluationResult.actualOutput.isNotBlank() || !evaluationResult.isPassed) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(PyTerminalSurface)
+                                    .border(1.dp, PySurfaceBorderSubtle, RoundedCornerShape(6.dp))
+                                    .padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "OUTPUT: ${evaluationResult.actualOutput.ifBlank { "(empty)" }}",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    color = if (evaluationResult.isPassed) PyStatusSuccess else PyStatusError
+                                )
+                                if (!evaluationResult.isPassed && evaluationResult.expectedOutput.isNotBlank()) {
+                                    Text(
+                                        text = "EXPECTED: ${evaluationResult.expectedOutput}",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                        color = PyTextSecondary
+                                    )
+                                }
+                            }
+                        }
                         if (evaluationResult.isPassed && nextUnlockedTask != null) {
                             Spacer(modifier = Modifier.height(6.dp))
                             Row(
