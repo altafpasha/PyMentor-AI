@@ -2,6 +2,7 @@ package com.pymentor.ai
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -240,6 +241,7 @@ fun MainAppScaffold() {
     var currentLessonId by remember { mutableStateOf("L01") }
     var activeLesson by remember { mutableStateOf<Lesson?>(null) }
     var activeModule by remember { mutableStateOf<CurriculumLevel?>(null) }
+    var returnToLearnOnBack by remember { mutableStateOf(false) }
     var streakDays by remember { mutableIntStateOf(1) }
     var taskCode by remember { mutableStateOf(activeTask.starterCode) }
     var taskResult by remember { mutableStateOf<TaskEvaluationResult?>(null) }
@@ -618,6 +620,7 @@ fun MainAppScaffold() {
                                 currentLessonId = lesson.id
                                 activeLesson = lesson
                                 activeModule = level
+                                returnToLearnOnBack = true
                                 scope.launch(Dispatchers.IO) { prefsStore.setCurrentLessonId(lesson.id) }
                                 if (lesson.codeExample.isNotBlank()) {
                                     ideViewModel.updateCode("# Lesson: ${lesson.title}\n${lesson.codeExample}\n")
@@ -716,6 +719,10 @@ fun MainAppScaffold() {
                         )
                     }
                     composable(Screen.IDE.route) {
+                        BackHandler(enabled = returnToLearnOnBack) {
+                            returnToLearnOnBack = false
+                            navigateTo(Screen.Learn.route)
+                        }
                         MobileIdeScreen(
                             state = ideState,
                             tutorState = tutorState,

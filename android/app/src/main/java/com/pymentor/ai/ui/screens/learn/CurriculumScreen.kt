@@ -58,14 +58,6 @@ fun CurriculumScreen(
     var activeLevel by remember { mutableStateOf<CurriculumLevel?>(null) }
     var activeLesson by remember { mutableStateOf<Lesson?>(null) }
 
-    BackHandler(enabled = activeLesson != null || activeLevel != null) {
-        if (activeLesson != null) {
-            activeLesson = null
-        } else {
-            activeLevel = null
-        }
-    }
-
     val selectedLesson = activeLesson
     val parentLevel = activeLevel ?: levels.firstOrNull { lvl ->
         selectedLesson != null && lvl.lessons.any { it.id == selectedLesson.id }
@@ -303,6 +295,7 @@ private fun ModuleLessonsView(
     onSelectLesson: (Lesson) -> Unit,
     onTryTask: (TaskChallenge) -> Unit
 ) {
+    BackHandler(enabled = true) { onBack() }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -431,6 +424,8 @@ private fun InteractiveLessonFlow(
     var step by remember(lesson.id) { mutableStateOf(LessonStep.CONCEPT) }
     var showMistakes by remember(lesson.id) { mutableStateOf(false) }
     var selectedQuizOption by remember(lesson.id) { mutableStateOf<Int?>(null) }
+
+    BackHandler(enabled = true) { onBack() }
 
     Column(
         modifier = Modifier
