@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -24,7 +25,9 @@ data class UserPreferencesSnapshot(
     val lastOpenedProjectId: String = "default",
     val lastOpenedFilePath: String = "main.py",
     val preferredTutorMode: String = "LEARN",
-    val activeTaskId: String? = null
+    val activeTaskId: String? = null,
+    val currentLessonId: String = "L01",
+    val completedLessonIds: Set<String> = emptySet()
 )
 
 class UserPreferencesStore(private val context: Context) {
@@ -40,6 +43,8 @@ class UserPreferencesStore(private val context: Context) {
         val LAST_FILE_PATH = stringPreferencesKey("last_opened_file_path")
         val PREFERRED_TUTOR_MODE = stringPreferencesKey("preferred_tutor_mode")
         val ACTIVE_TASK_ID = stringPreferencesKey("active_task_id")
+        val CURRENT_LESSON_ID = stringPreferencesKey("current_lesson_id")
+        val COMPLETED_LESSONS = stringSetPreferencesKey("completed_lesson_ids")
     }
 
     val preferencesFlow: Flow<UserPreferencesSnapshot> = context.pyMentorDataStore.data.map { prefs ->
@@ -53,7 +58,9 @@ class UserPreferencesStore(private val context: Context) {
             lastOpenedProjectId = prefs[Keys.LAST_PROJECT_ID] ?: "default",
             lastOpenedFilePath = prefs[Keys.LAST_FILE_PATH] ?: "main.py",
             preferredTutorMode = prefs[Keys.PREFERRED_TUTOR_MODE] ?: "LEARN",
-            activeTaskId = prefs[Keys.ACTIVE_TASK_ID]
+            activeTaskId = prefs[Keys.ACTIVE_TASK_ID],
+            currentLessonId = prefs[Keys.CURRENT_LESSON_ID] ?: "L01",
+            completedLessonIds = prefs[Keys.COMPLETED_LESSONS] ?: emptySet()
         )
     }
 
@@ -83,5 +90,19 @@ class UserPreferencesStore(private val context: Context) {
 
     suspend fun setActiveTaskId(taskId: String) {
         context.pyMentorDataStore.edit { prefs -> prefs[Keys.ACTIVE_TASK_ID] = taskId }
+    }
+
+    suspend fun setCurrentLessonId(lessonId: String) {
+        context.pyMentorDataStore.edit { prefs -> prefs[Keys.CURRENT_LESSON_ID] = lessonId }
+    }
+
+    suspend fun markLessonCompleted(lessonId: String, nextLessonId: String?) {
+        context.pyMentorDataStore.edit { prefs ->
+            val current = prefs[Keys.COMPLETED_LESSONS] ?: emptySet()
+            prefs[Keys.COMPLETED_LESSONS] = current + lessonId
+            if (nextLessonId != null) {
+                prefs[Keys.CURRENT_LESSON_ID] = nextLessonId
+            }
+        }
     }
 }

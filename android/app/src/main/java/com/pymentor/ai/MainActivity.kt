@@ -30,6 +30,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.pymentor.ai.benchmark.BenchmarkEngine
 import com.pymentor.ai.benchmark.BenchmarkResult
+import com.pymentor.ai.core.common.NetworkConnectivityMonitor
 import com.pymentor.ai.core.database.ChatMessageEntity
 import com.pymentor.ai.core.database.ConversationEntity
 import com.pymentor.ai.core.database.LocalModelEntity
@@ -45,6 +46,7 @@ import com.pymentor.ai.feature.ide.IdeViewModel
 import com.pymentor.ai.feature.ide.OpenFile
 import com.pymentor.ai.feature.projects.ProjectItem
 import com.pymentor.ai.feature.projects.ProjectManager
+import com.pymentor.ai.feature.tasks.TaskProgressionManager
 import com.pymentor.ai.feature.tasks.TaskTestRunner
 import com.pymentor.ai.feature.tasks.TaskTutorViewModel
 import com.pymentor.ai.feature.tutor.ChatMessage
@@ -102,6 +104,7 @@ fun MainAppScaffold() {
 
     // Core services initialized locally
     val storageManager = remember { StorageManager(context) }
+    val connectivityMonitor = remember { NetworkConnectivityMonitor(context) }
     val database = remember { PyMentorDatabase.getInstance(context) }
     val progressRepo = remember { ProgressRepository(database) }
     val prefsStore = remember { UserPreferencesStore(context) }
@@ -229,14 +232,54 @@ fun MainAppScaffold() {
     }
 
     // Persistent curriculum & task state
-    val curriculumLevels = remember { defaultOfflineCurriculum() }
-    val activeTask = remember { curriculumLevels.first().tasks.first() }
+    val curriculumLevels = remember { OfflineCurriculum.levels }
+    val allTasks = remember { OfflineCurriculum.allTasks }
+    var activeTask by remember { mutableStateOf(allTasks.first()) }
+    var completedTaskIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var completedLessonIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var currentLessonId by remember { mutableStateOf("L01") }
+    var streakDays by remember { mutableIntStateOf(1) }
     var taskCode by remember { mutableStateOf(activeTask.starterCode) }
     var taskResult by remember { mutableStateOf<TaskEvaluationResult?>(null) }
     var isRunningTask by remember { mutableStateOf(false) }
     var totalXp by remember { mutableIntStateOf(0) }
     var tasksCompletedCount by remember { mutableIntStateOf(0) }
     var isStateRestored by remember { mutableStateOf(false) }
+
+    val switchToTask: (TaskChallenge) -> Unit = { target ->
+        if (target.id != activeTask.id) {
+            val prevTask = activeTask
+            val prevCode = taskCode
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    progressRepo.saveTaskCodeDraft(prevTask.id, prevTask.title, prevCode)
+                    prefsStore.setActiveTaskId(target.id)
+                    val savedTarget = database.taskProgressDao().getTaskProgress(target.id)
+                    withContext(Dispatchers.Main) {
+                        activeTask = target
+                        taskCode = savedTarget?.userCode?.ifEmpty { target.starterCode } ?: target.starterCode
+                        val savedPassed = savedTarget?.lastTestPassed
+                        taskResult = if (savedPassed != null) {
+                            TaskEvaluationResult(
+                                taskId = target.id,
+                                isPassed = savedPassed,
+                                actualOutput = savedTarget.actualOutput,
+                                expectedOutput = savedTarget.expectedOutput,
+                                earnedXp = savedTarget.xpAwarded,
+                                feedbackMessage = savedTarget.feedbackMessage
+                            )
+                        } else null
+                        taskTutorViewModel.restorePersistedTaskState(
+                            taskId = target.id,
+                            hintRevealed = savedTarget?.hintRevealed ?: false,
+                            hintUsageCount = savedTarget?.hintCount ?: 0,
+                            lastTutorResponse = savedTarget?.lastTutorResponse ?: ""
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     // Startup restoration: load Room + DataStore + internal files BEFORE enabling autosave
     LaunchedEffect(Unit) {
@@ -248,12 +291,25 @@ fun MainAppScaffold() {
             val stats = progressRepo.getOrInitStats()
             totalXp = stats.totalXp
             tasksCompletedCount = stats.completedTasksCount
+            streakDays = stats.currentStreak.coerceAtLeast(1)
+            completedLessonIds = prefs.completedLessonIds
+            currentLessonId = prefs.currentLessonId
+
+            val allTaskProgress = database.taskProgressDao().getAllTaskProgress()
+            completedTaskIds = allTaskProgress.filter { it.isCompleted }.map { it.taskId }.toSet()
+
+            val restoredTask = prefs.activeTaskId?.let { id -> allTasks.firstOrNull { it.id == id } }
+                ?.takeIf { TaskProgressionManager.isTaskUnlocked(it.id, allTasks, completedTaskIds) }
+                ?: allTasks.first()
+            activeTask = restoredTask
 
             // Restore Task progress & code
-            val savedTask = database.taskProgressDao().getTaskProgress(activeTask.id)
+            val savedTask = allTaskProgress.firstOrNull { it.taskId == restoredTask.id }
             if (savedTask != null) {
                 if (savedTask.userCode.isNotEmpty()) {
                     taskCode = savedTask.userCode
+                } else {
+                    taskCode = restoredTask.starterCode
                 }
                 val savedPassed = savedTask.lastTestPassed
                 if (savedPassed != null) {
@@ -272,6 +328,8 @@ fun MainAppScaffold() {
                     hintUsageCount = savedTask.hintCount,
                     lastTutorResponse = savedTask.lastTutorResponse
                 )
+            } else {
+                taskCode = restoredTask.starterCode
             }
 
             // Restore IDE code & terminal history
@@ -383,7 +441,7 @@ fun MainAppScaffold() {
         lessonsCompleted = 0,
         totalLessons = curriculumLevels.size,
         tasksCompleted = tasksCompletedCount,
-        totalTasks = 20,
+        totalTasks = allTasks.size,
         totalXp = totalXp,
         activeProjectName = projects.firstOrNull()?.metadata?.name,
         activeProjectFile = ideState.activeFile?.name ?: "main.py",
@@ -524,14 +582,53 @@ fun MainAppScaffold() {
                         )
                     }
                     composable(Screen.Learn.route) {
+                        val recommended = remember(completedLessonIds) {
+                            TaskProgressionManager.getRecommendedLesson(curriculumLevels, completedLessonIds)
+                        }
                         CurriculumScreen(
                             levels = curriculumLevels,
-                            completedLevelCount = if (tasksCompletedCount > 0) 1 else 0,
-                            onSelectLevel = {},
-                            onTryTask = { navigateTo(Screen.Tasks.route) }
+                            completedLessonIds = completedLessonIds,
+                            completedTaskIds = completedTaskIds,
+                            currentLessonId = currentLessonId,
+                            totalXp = totalXp,
+                            streakDays = streakDays,
+                            recommendedLesson = recommended,
+                            onOpenLesson = { lesson ->
+                                currentLessonId = lesson.id
+                                scope.launch(Dispatchers.IO) { prefsStore.setCurrentLessonId(lesson.id) }
+                            },
+                            onCompleteLesson = { lesson, nextLesson ->
+                                completedLessonIds = completedLessonIds + lesson.id
+                                if (nextLesson != null) currentLessonId = nextLesson.id
+                                scope.launch(Dispatchers.IO) {
+                                    prefsStore.markLessonCompleted(lesson.id, nextLesson?.id)
+                                }
+                            },
+                            onTryCodeInIde = { lesson, _ ->
+                                if (lesson.codeExample.isNotBlank()) {
+                                    ideViewModel.updateCode("# Lesson: ${lesson.title}\n${lesson.codeExample}\n")
+                                }
+                                navigateTo(Screen.IDE.route)
+                            },
+                            onTryTask = { targetTask ->
+                                val unlocked = TaskProgressionManager.isTaskUnlocked(targetTask.id, allTasks, completedTaskIds)
+                                val target = if (unlocked) targetTask else allTasks.firstOrNull {
+                                    TaskProgressionManager.isTaskUnlocked(it.id, allTasks, completedTaskIds) && it.id !in completedTaskIds
+                                } ?: allTasks.first()
+                                switchToTask(target)
+                                navigateTo(Screen.Tasks.route)
+                            }
                         )
                     }
                     composable(Screen.Tasks.route) {
+                        val progressionItems = remember(allTasks, completedTaskIds) {
+                            TaskProgressionManager.buildProgressionList(allTasks, completedTaskIds)
+                        }
+                        val nextUnlocked = remember(activeTask, completedTaskIds) {
+                            if (activeTask.id in completedTaskIds) {
+                                TaskProgressionManager.getNextTask(activeTask.id, allTasks)
+                            } else null
+                        }
                         TaskWorkspaceScreen(
                             task = activeTask,
                             userCode = taskCode,
@@ -542,6 +639,9 @@ fun MainAppScaffold() {
                                     val workspace = File(storageManager.projectsDir, "task_sandbox")
                                     val result = taskRunner.evaluateTask(activeTask, taskCode, workspace)
                                     taskResult = result
+                                    if (result.isPassed) {
+                                        completedTaskIds = completedTaskIds + activeTask.id
+                                    }
                                     val updatedStats = withContext(Dispatchers.IO) {
                                         progressRepo.recordTaskEvaluation(
                                             taskId = activeTask.id,
@@ -556,11 +656,18 @@ fun MainAppScaffold() {
                                     }
                                     totalXp = updatedStats.totalXp
                                     tasksCompletedCount = updatedStats.completedTasksCount
+                                    streakDays = updatedStats.currentStreak.coerceAtLeast(1)
                                     isRunningTask = false
                                 }
                             },
                             isRunningTests = isRunningTask,
                             evaluationResult = taskResult,
+                            progressionItems = progressionItems,
+                            nextUnlockedTask = nextUnlocked,
+                            onSelectTask = { target -> switchToTask(target) },
+                            onNextTask = {
+                                if (nextUnlocked != null) switchToTask(nextUnlocked)
+                            },
                             tutorState = taskTutorState,
                             onRequestHint = {
                                 taskTutorViewModel.askAiTutor(

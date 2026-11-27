@@ -45,9 +45,11 @@ import com.pymentor.ai.core.model.TaskChallenge
 import com.pymentor.ai.core.model.TaskEvaluationResult
 import com.pymentor.ai.feature.ide.PythonSyntaxHighlighter
 import com.pymentor.ai.feature.tasks.SectionVisibility
+import com.pymentor.ai.feature.tasks.TaskProgressionItem
 import com.pymentor.ai.feature.tasks.TaskTutorErrorKind
 import com.pymentor.ai.feature.tasks.TaskTutorPanelState
 import com.pymentor.ai.feature.tasks.TaskTutorUiState
+import com.pymentor.ai.feature.tasks.TaskUnlockStatus
 import com.pymentor.ai.ui.components.*
 import com.pymentor.ai.ui.theme.*
 import kotlinx.coroutines.launch
@@ -61,6 +63,10 @@ fun TaskWorkspaceScreen(
     onRunTests: () -> Unit,
     isRunningTests: Boolean,
     evaluationResult: TaskEvaluationResult?,
+    progressionItems: List<TaskProgressionItem> = emptyList(),
+    nextUnlockedTask: TaskChallenge? = null,
+    onSelectTask: (TaskChallenge) -> Unit = {},
+    onNextTask: () -> Unit = {},
     tutorState: TaskTutorUiState = TaskTutorUiState(),
     onRequestHint: () -> Unit,
     onAskAnotherQuestion: (String) -> Unit = {},
@@ -120,6 +126,56 @@ fun TaskWorkspaceScreen(
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // Task Progression Strip (shows completed, unlocked, and locked tasks)
+            if (progressionItems.isNotEmpty() && !isImeVisible) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    progressionItems.forEach { item ->
+                        val isCurrent = item.task.id == task.id
+                        val isLocked = item.status == TaskUnlockStatus.LOCKED
+                        val isDone = item.status == TaskUnlockStatus.COMPLETED
+                        val borderColor = when {
+                            isCurrent -> PySignalOrange
+                            isDone -> PyStatusSuccess.copy(alpha = 0.6f)
+                            else -> PySurfaceBorder
+                        }
+                        Row(
+                            modifier = Modifier
+                                .height(28.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (isCurrent) PyCardElevated else PyCardBackground)
+                                .border(1.dp, borderColor, RoundedCornerShape(6.dp))
+                                .clickable(enabled = !isLocked) { onSelectTask(item.task) }
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = item.task.id,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                color = when {
+                                    isLocked -> PyTextMuted
+                                    isDone -> PyStatusSuccess
+                                    isCurrent -> PySignalOrange
+                                    else -> PyTextPrimary
+                                }
+                            )
+                            if (isDone) {
+                                Icon(Icons.Default.Check, contentDescription = "Completed", tint = PyStatusSuccess, modifier = Modifier.size(11.dp))
+                            } else if (isLocked) {
+                                Icon(Icons.Default.Lock, contentDescription = "Locked", tint = PyTextMuted, modifier = Modifier.size(11.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
             // Compact Restore Strip for any hidden sections
             val showTaskRestore = tutorState.taskCardState == SectionVisibility.HIDDEN
             val showHintRestore = task.hints.isNotEmpty() &&
@@ -356,6 +412,27 @@ fun TaskWorkspaceScreen(
                             style = PyTypography.bodyMedium,
                             color = PyTextPrimary
                         )
+                        if (evaluationResult.isPassed && nextUnlockedTask != null) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(PySignalOrange)
+                                    .clickable { onNextTask() }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "NEXT TASK: ${nextUnlockedTask.id}",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PyBackground
+                                )
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = PyBackground, modifier = Modifier.size(14.dp))
+                            }
+                        }
                     }
                 }
             }

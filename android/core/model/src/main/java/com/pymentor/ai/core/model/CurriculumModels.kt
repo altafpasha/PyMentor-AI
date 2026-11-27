@@ -7,7 +7,16 @@ data class Lesson(
     val id: String,
     val title: String,
     val content: String,
-    val codeExample: String = ""
+    val codeExample: String = "",
+    val whyItMatters: String = "",
+    val syntax: String = "",
+    val expectedOutput: String = "",
+    val explanation: String = "",
+    val commonMistakes: String = "",
+    val practicePrompt: String = "",
+    val quizQuestion: String = "",
+    val quizOptions: List<String> = emptyList(),
+    val quizAnswerIndex: Int = 0
 )
 
 @Serializable
@@ -30,6 +39,7 @@ data class CurriculumLevel(
     val title: String,
     val topic: String,
     val description: String,
+    val difficultyTier: String = "Beginner",
     val lessons: List<Lesson> = emptyList(),
     val tasks: List<TaskChallenge> = emptyList()
 )
