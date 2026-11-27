@@ -31,11 +31,14 @@ data class HomeDashboardState(
     val deviceProfile: DeviceProfile? = null,
     val currentLearningLevel: Int = 1,
     val currentLearningPath: String = "Introduction to Python",
+    val modulesCompleted: Int = 0,
+    val totalModules: Int = 6,
     val lessonsCompleted: Int = 0,
-    val totalLessons: Int = 15,
+    val totalLessons: Int = 37,
     val tasksCompleted: Int = 0,
     val totalTasks: Int = 20,
     val totalXp: Int = 0,
+    val streakDays: Int = 1,
     val activeProjectName: String? = null,
     val activeProjectFile: String = "main.py",
     val activeProjectFileCount: Int = 0,
@@ -339,9 +342,15 @@ private fun LearningProgressCard(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "LESSONS: ${state.lessonsCompleted}/${state.totalLessons} · TASKS: ${state.tasksCompleted}/${state.totalTasks}",
+                    text = "MODULES: ${state.modulesCompleted}/${state.totalModules} · LESSONS: ${state.lessonsCompleted}/${state.totalLessons}",
                     style = PyTypography.labelSmall,
                     color = PyTextSecondary
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "TASKS: ${state.tasksCompleted}/${state.totalTasks} · ${state.streakDays}D STREAK",
+                    style = PyTypography.labelSmall,
+                    color = PyTextMuted
                 )
             }
             Text(
@@ -353,8 +362,8 @@ private fun LearningProgressCard(
 
         Spacer(modifier = Modifier.height(12.dp))
         ProgressDots(
-            totalSteps = 8,
-            completedSteps = (state.currentLearningLevel).coerceIn(0, 8)
+            totalSteps = state.totalModules.coerceAtLeast(1),
+            completedSteps = state.modulesCompleted.coerceIn(0, state.totalModules.coerceAtLeast(1))
         )
         Spacer(modifier = Modifier.height(12.dp))
         PyButton(

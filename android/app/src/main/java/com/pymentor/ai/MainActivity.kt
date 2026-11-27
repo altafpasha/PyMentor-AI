@@ -436,19 +436,29 @@ fun MainAppScaffold() {
         }
     }
 
+    val currentModuleForDashboard = activeModule
+        ?: curriculumLevels.firstOrNull { lvl -> lvl.lessons.any { it.id == currentLessonId } }
+        ?: curriculumLevels.first()
+    val completedModulesCount = curriculumLevels.count { lvl ->
+        lvl.lessons.isNotEmpty() && lvl.lessons.all { it.id in completedLessonIds }
+    }
+
     val dashboardState = HomeDashboardState(
         activeModelName = activeModelName,
         inferenceBackend = if (deviceProfile?.isVulkanSupported == true) "CPU / NEON" else "CPU / NEON",
         engineState = engineState,
         lastMetrics = lastMetrics,
         deviceProfile = deviceProfile,
-        currentLearningLevel = 1,
-        currentLearningPath = curriculumLevels.first().title,
-        lessonsCompleted = 0,
-        totalLessons = curriculumLevels.size,
+        currentLearningLevel = currentModuleForDashboard.level,
+        currentLearningPath = currentModuleForDashboard.title,
+        modulesCompleted = completedModulesCount,
+        totalModules = curriculumLevels.size,
+        lessonsCompleted = completedLessonIds.size,
+        totalLessons = OfflineCurriculum.allLessons.size,
         tasksCompleted = tasksCompletedCount,
         totalTasks = allTasks.size,
         totalXp = totalXp,
+        streakDays = streakDays,
         activeProjectName = projects.firstOrNull()?.metadata?.name,
         activeProjectFile = ideState.activeFile?.name ?: "main.py",
         activeProjectFileCount = projects.firstOrNull()?.fileCount ?: 1,
@@ -460,7 +470,11 @@ fun MainAppScaffold() {
         currentTaskCompleted = taskResult?.isPassed == true,
         lastAiTopic = tutorState.messages.lastOrNull()?.content?.take(28) ?: "No conversations yet",
         recentTpsHistory = lastMetrics?.let { listOf((it.tokensPerSecond * 0.8).toFloat(), it.tokensPerSecond.toFloat()) } ?: emptyList(),
-        recentActivityPoints = if (totalXp > 0) listOf(0.2f, 0.5f, 0.8f, 1.0f) else emptyList()
+        recentActivityPoints = if (totalXp > 0 || completedLessonIds.isNotEmpty() || tasksCompletedCount > 0) {
+            listOf(0.2f, 0.5f, 0.8f, 1.0f)
+        } else {
+            emptyList()
+        }
     )
 
     val navigateTo: (String) -> Unit = { route ->
@@ -606,14 +620,19 @@ fun MainAppScaffold() {
                                 scope.launch(Dispatchers.IO) { prefsStore.setCurrentLessonId(lesson.id) }
                             },
                             onCompleteLesson = { lesson, nextLesson ->
-                                completedLessonIds = completedLessonIds + lesson.id
+                                val updatedCompleted = completedLessonIds + lesson.id
+                                completedLessonIds = updatedCompleted
                                 if (nextLesson != null) {
                                     currentLessonId = nextLesson.id
                                     activeLesson = nextLesson
                                     activeModule = curriculumLevels.firstOrNull { lvl -> lvl.lessons.any { it.id == nextLesson.id } }
                                 }
-                                scope.launch(Dispatchers.IO) {
-                                    prefsStore.markLessonCompleted(lesson.id, nextLesson?.id)
+                                scope.launch {
+                                    val updatedStats = withContext(Dispatchers.IO) {
+                                        prefsStore.markLessonCompleted(lesson.id, nextLesson?.id)
+                                        progressRepo.recordLessonCompleted(updatedCompleted.size)
+                                    }
+                                    streakDays = updatedStats.currentStreak.coerceAtLeast(1)
                                 }
                             },
                             onTryCodeInIde = { lesson, level ->

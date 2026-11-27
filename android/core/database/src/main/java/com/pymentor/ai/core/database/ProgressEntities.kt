@@ -164,6 +164,28 @@ class ProgressRepository(
         return statsDao.getStats() ?: LearningStatsEntity().also { statsDao.upsertStats(it) }
     }
 
+    suspend fun recordLessonCompleted(completedLessonsCount: Int): LearningStatsEntity {
+        return db.runInTransactionCompat {
+            val now = System.currentTimeMillis()
+            val todayEpoch = now / 86_400_000L
+            val prevStats = statsDao.getStats() ?: LearningStatsEntity()
+            val nextStreak = when {
+                prevStats.lastActiveDayEpoch == 0L -> 1
+                prevStats.lastActiveDayEpoch == todayEpoch -> prevStats.currentStreak.coerceAtLeast(1)
+                prevStats.lastActiveDayEpoch == todayEpoch - 1L -> prevStats.currentStreak + 1
+                else -> 1
+            }
+            val updated = prevStats.copy(
+                lessonsCompleted = maxOf(prevStats.lessonsCompleted, completedLessonsCount),
+                currentStreak = nextStreak,
+                lastActiveDayEpoch = todayEpoch,
+                updatedAt = now
+            )
+            statsDao.upsertStats(updated)
+            updated
+        }
+    }
+
     suspend fun saveTaskCodeDraft(taskId: String, taskTitle: String, code: String) {
         val existing = taskDao.getTaskProgress(taskId)
         val updated = (existing ?: TaskProgressEntity(taskId = taskId, taskTitle = taskTitle)).copy(

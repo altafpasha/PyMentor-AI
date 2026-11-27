@@ -154,6 +154,9 @@ fun CurriculumScreen(
 
         // Progress + Motivation Card
         item {
+            val completedModulesCount = levels.count { lvl ->
+                lvl.lessons.isNotEmpty() && lvl.lessons.all { it.id in completedLessonIds }
+            }
             InstrumentCard(
                 sectionNumber = "01",
                 sectionTitle = "LEARNING PROGRESS",
@@ -164,13 +167,22 @@ fun CurriculumScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "$completedCount / $totalLessons LESSONS",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = PyTextPrimary
-                    )
+                    Column {
+                        Text(
+                            text = "$completedCount / $totalLessons LESSONS",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PyTextPrimary
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "$completedModulesCount / ${levels.size} MODULES COMPLETED",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = PyTextSecondary
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         PyBadge(text = "$totalXp XP", color = PySoftAmber)
                         PyBadge(text = "${streakDays}D STREAK", color = PyStatusInfo)
@@ -279,6 +291,10 @@ fun CurriculumScreen(
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
+                    if (isCompleted) {
+                        PyBadge(text = "COMPLETED", color = PyStatusSuccess)
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
                     Icon(Icons.Default.ChevronRight, contentDescription = null, tint = PyTextMuted)
                 }
             }
