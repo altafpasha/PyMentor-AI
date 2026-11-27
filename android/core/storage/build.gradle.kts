@@ -22,5 +22,8 @@ android {
 
 dependencies {
     implementation(project(":core:common"))
+    api(libs.datastore.preferences)
+    implementation(libs.kotlinx.coroutines.core)
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
 }

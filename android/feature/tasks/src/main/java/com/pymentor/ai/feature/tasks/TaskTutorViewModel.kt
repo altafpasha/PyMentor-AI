@@ -223,6 +223,20 @@ class TaskTutorViewModel(
         }
     }
 
+    fun restorePersistedTaskState(
+        taskId: String,
+        hintRevealed: Boolean,
+        hintUsageCount: Int,
+        lastTutorResponse: String
+    ) {
+        _uiState.value = _uiState.value.copy(
+            lastTaskId = taskId,
+            hintRevealed = hintRevealed,
+            hintUsageCount = hintUsageCount,
+            responseText = lastTutorResponse
+        )
+    }
+
     fun toggleTaskCardCollapse() {
         val current = _uiState.value
         val next = when (current.taskCardState) {

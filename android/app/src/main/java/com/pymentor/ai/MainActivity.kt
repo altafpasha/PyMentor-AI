@@ -15,29 +15,45 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.pymentor.ai.benchmark.BenchmarkEngine
 import com.pymentor.ai.benchmark.BenchmarkResult
+import com.pymentor.ai.core.database.ChatMessageEntity
+import com.pymentor.ai.core.database.ConversationEntity
+import com.pymentor.ai.core.database.LocalModelEntity
+import com.pymentor.ai.core.database.LocalModelStatus
+import com.pymentor.ai.core.database.ProgressRepository
+import com.pymentor.ai.core.database.PyMentorDatabase
+import com.pymentor.ai.core.database.TerminalHistoryEntity
 import com.pymentor.ai.core.device.DefaultDeviceProfileService
 import com.pymentor.ai.core.model.*
 import com.pymentor.ai.core.storage.StorageManager
+import com.pymentor.ai.core.storage.UserPreferencesStore
 import com.pymentor.ai.feature.ide.IdeViewModel
+import com.pymentor.ai.feature.ide.OpenFile
 import com.pymentor.ai.feature.projects.ProjectItem
 import com.pymentor.ai.feature.projects.ProjectManager
 import com.pymentor.ai.feature.tasks.TaskTestRunner
 import com.pymentor.ai.feature.tasks.TaskTutorViewModel
+import com.pymentor.ai.feature.tutor.ChatMessage
 import com.pymentor.ai.feature.tutor.TutorOrchestrator
 import com.pymentor.ai.modelmanager.DefaultModelDownloadManager
 import com.pymentor.ai.modelmanager.DownloadProgress
 import com.pymentor.ai.modelmanager.DownloadStatus
 import com.pymentor.ai.modelmanager.RecommendationEngine
+import com.pymentor.ai.prompts.TutorMode
 import com.pymentor.ai.python.AndroidPythonExecutor
 import com.pymentor.ai.runtime.DefaultAiInferenceEngine
 import com.pymentor.ai.runtime.EngineState
@@ -54,7 +70,11 @@ import com.pymentor.ai.ui.screens.projects.ProjectListScreen
 import com.pymentor.ai.ui.screens.tasks.TaskWorkspaceScreen
 import com.pymentor.ai.ui.screens.tutor.TutorChatScreen
 import com.pymentor.ai.ui.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 class MainActivity : ComponentActivity() {
@@ -80,11 +100,70 @@ fun MainAppScaffold() {
 
     // Core services initialized locally
     val storageManager = remember { StorageManager(context) }
+    val database = remember { PyMentorDatabase.getInstance(context) }
+    val progressRepo = remember { ProgressRepository(database) }
+    val prefsStore = remember { UserPreferencesStore(context) }
     val deviceService = remember { DefaultDeviceProfileService(context) }
     val inferenceEngine = remember { DefaultAiInferenceEngine() }
     val pythonExecutor = remember { AndroidPythonExecutor(context) }
-    val ideViewModel = remember { IdeViewModel(pythonExecutor, scope) }
-    val tutorOrchestrator = remember { TutorOrchestrator(inferenceEngine, scope) }
+
+    val defaultConvId = "default_tutor"
+    val ideViewModel = remember {
+        IdeViewModel(
+            pythonExecutor = pythonExecutor,
+            scope = scope,
+            onPersistFile = { path, content ->
+                val targetFile = File(storageManager.getDefaultProjectDir(), path)
+                storageManager.writeTextAtomic(targetFile, content)
+                prefsStore.setLastOpenedProjectAndFile("default", path)
+            },
+            onPersistTerminal = { fileName, output, exitCode ->
+                database.terminalHistoryDao().insertExecution(
+                    TerminalHistoryEntity(
+                        projectId = "default",
+                        fileName = fileName,
+                        command = "python3 $fileName",
+                        output = output,
+                        exitCode = exitCode ?: 0
+                    )
+                )
+            },
+            onPersistAutoPair = { enabled ->
+                prefsStore.setAutoPairEnabled(enabled)
+            }
+        )
+    }
+    val tutorOrchestrator = remember {
+        TutorOrchestrator(
+            inferenceEngine = inferenceEngine,
+            scope = scope,
+            onPersistMessage = { msg ->
+                database.chatDao().insertConversation(
+                    ConversationEntity(
+                        id = defaultConvId,
+                        title = "PyMentor Local AI",
+                        mode = "LEARN",
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+                database.chatDao().insertMessage(
+                    ChatMessageEntity(
+                        id = msg.id,
+                        conversationId = defaultConvId,
+                        sender = msg.sender,
+                        content = msg.content,
+                        timestamp = msg.timestamp
+                    )
+                )
+            },
+            onClearPersistedChat = {
+                database.chatDao().clearMessagesForConversation(defaultConvId)
+            },
+            onPersistMode = { mode ->
+                prefsStore.setPreferredTutorMode(mode.name)
+            }
+        )
+    }
     val taskTutorViewModel = remember { TaskTutorViewModel(inferenceEngine, scope) }
     val taskRunner = remember { TaskTestRunner(pythonExecutor) }
     val projectManager = remember { ProjectManager(storageManager.projectsDir) }
@@ -122,15 +201,32 @@ fun MainAppScaffold() {
                         installedModelIds = installedModelIds + model.id
                         activeModelId = model.id
                         activeModelName = model.name
+                        val modelFile = storageManager.getModelFile("${model.id}.gguf")
+                        database.modelDao().insertOrUpdate(
+                            LocalModelEntity(
+                                id = model.id,
+                                name = model.name,
+                                fileName = "${model.id}.gguf",
+                                filePath = modelFile.absolutePath,
+                                totalSizeBytes = modelFile.length(),
+                                downloadedBytes = modelFile.length(),
+                                sha256 = "",
+                                status = LocalModelStatus.INSTALLED,
+                                isActive = true,
+                                downloadUrl = model.download_url,
+                                installedAt = System.currentTimeMillis()
+                            )
+                        )
+                        prefsStore.setSelectedModel(model.id, model.name)
                         inferenceEngine.initialize()
-                        inferenceEngine.loadModel(storageManager.getModelFile("${model.id}.gguf").absolutePath)
+                        inferenceEngine.loadModel(modelFile.absolutePath)
                     }
                 }
             }
         }
     }
 
-    // Sample initial curriculum & task state backed by real execution
+    // Persistent curriculum & task state
     val curriculumLevels = remember { defaultOfflineCurriculum() }
     val activeTask = remember { curriculumLevels.first().tasks.first() }
     var taskCode by remember { mutableStateOf(activeTask.starterCode) }
@@ -138,10 +234,140 @@ fun MainAppScaffold() {
     var isRunningTask by remember { mutableStateOf(false) }
     var totalXp by remember { mutableIntStateOf(0) }
     var tasksCompletedCount by remember { mutableIntStateOf(0) }
+    var isStateRestored by remember { mutableStateOf(false) }
 
+    // Startup restoration: load Room + DataStore + internal files BEFORE enabling autosave
     LaunchedEffect(Unit) {
-        deviceService.scanDevice()
-        projects = projectManager.listProjects()
+        withContext(Dispatchers.IO) {
+            deviceService.scanDevice()
+            projects = projectManager.listProjects()
+
+            val prefs = prefsStore.getSnapshot()
+            val stats = progressRepo.getOrInitStats()
+            totalXp = stats.totalXp
+            tasksCompletedCount = stats.completedTasksCount
+
+            // Restore Task progress & code
+            val savedTask = database.taskProgressDao().getTaskProgress(activeTask.id)
+            if (savedTask != null) {
+                if (savedTask.userCode.isNotEmpty()) {
+                    taskCode = savedTask.userCode
+                }
+                val savedPassed = savedTask.lastTestPassed
+                if (savedPassed != null) {
+                    taskResult = TaskEvaluationResult(
+                        taskId = savedTask.taskId,
+                        isPassed = savedPassed,
+                        actualOutput = savedTask.actualOutput,
+                        expectedOutput = savedTask.expectedOutput,
+                        earnedXp = savedTask.xpAwarded,
+                        feedbackMessage = savedTask.feedbackMessage
+                    )
+                }
+                taskTutorViewModel.restorePersistedTaskState(
+                    taskId = savedTask.taskId,
+                    hintRevealed = savedTask.hintRevealed,
+                    hintUsageCount = savedTask.hintCount,
+                    lastTutorResponse = savedTask.lastTutorResponse
+                )
+            }
+
+            // Restore IDE code & terminal history
+            val ideFile = File(storageManager.getDefaultProjectDir(), prefs.lastOpenedFilePath)
+            val savedIdeCode = storageManager.readTextSafe(ideFile)
+            val latestTerminal = database.terminalHistoryDao().getLatestExecution()
+            if (savedIdeCode != null || latestTerminal != null) {
+                val restoredFiles = if (savedIdeCode != null) {
+                    listOf(
+                        OpenFile(
+                            name = ideFile.name,
+                            path = prefs.lastOpenedFilePath,
+                            textFieldValue = TextFieldValue(savedIdeCode, TextRange(0)),
+                            isModified = false
+                        )
+                    )
+                } else {
+                    ideViewModel.uiState.value.openFiles
+                }
+                ideViewModel.restorePersistedState(
+                    openFiles = restoredFiles,
+                    activeIndex = 0,
+                    terminalOutput = latestTerminal?.output ?: "",
+                    exitCode = latestTerminal?.exitCode,
+                    autoPairEnabled = prefs.autoPairEnabled
+                )
+            }
+
+            // Restore AI chat history & mode
+            val savedMessages = database.chatDao().getMessagesForConversation(defaultConvId).first()
+            val savedMode = runCatching { TutorMode.valueOf(prefs.preferredTutorMode) }.getOrDefault(TutorMode.LEARN)
+            if (savedMessages.isNotEmpty() || savedMode != TutorMode.LEARN) {
+                tutorOrchestrator.restoreHistory(
+                    messages = savedMessages.map {
+                        ChatMessage(
+                            id = it.id,
+                            sender = it.sender,
+                            content = it.content,
+                            isStreaming = false,
+                            timestamp = it.timestamp
+                        )
+                    },
+                    mode = savedMode
+                )
+            }
+
+            // Sync & restore selected local model if valid file exists on disk
+            val diskModels = (storageManager.modelsDir.listFiles() ?: emptyArray())
+                .filter { it.isFile && it.name.endsWith(".gguf") && it.length() > 0L }
+            installedModelIds = diskModels.map { it.name.removeSuffix(".gguf") }.toSet()
+
+            val selectedId = prefs.selectedModelId
+            if (selectedId != null && installedModelIds.contains(selectedId)) {
+                val modelFile = storageManager.getModelFile("$selectedId.gguf")
+                if (modelFile.exists() && modelFile.length() > 0L) {
+                    val catalogMatch = catalogModels.firstOrNull { it.id == selectedId }
+                    activeModelId = selectedId
+                    activeModelName = prefs.selectedModelName ?: catalogMatch?.name ?: selectedId
+                    inferenceEngine.initialize()
+                    inferenceEngine.loadModel(modelFile.absolutePath, catalogMatch?.default_context_length ?: 2048)
+                }
+            }
+        }
+        isStateRestored = true
+    }
+
+    // Debounced autosave for Task code
+    LaunchedEffect(taskCode, isStateRestored) {
+        if (!isStateRestored) return@LaunchedEffect
+        delay(400)
+        withContext(Dispatchers.IO) {
+            progressRepo.saveTaskCodeDraft(activeTask.id, activeTask.title, taskCode)
+        }
+    }
+
+    // Save Task AI Tutor response when completed
+    LaunchedEffect(taskTutorState.responseText, taskTutorState.isLoading, isStateRestored) {
+        if (!isStateRestored || taskTutorState.isLoading || taskTutorState.responseText.isBlank()) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            progressRepo.saveTaskTutorResponse(activeTask.id, activeTask.title, taskTutorState.responseText)
+        }
+    }
+
+    // Flush pending saves when app goes to background or stops
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, isStateRestored) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (isStateRestored && (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP)) {
+                ideViewModel.flushPendingSave()
+                scope.launch(Dispatchers.IO) {
+                    progressRepo.saveTaskCodeDraft(activeTask.id, activeTask.title, taskCode)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     val dashboardState = HomeDashboardState(
@@ -283,7 +509,9 @@ fun MainAppScaffold() {
                                 scope.launch {
                                     if (engineState == EngineState.Ready) {
                                         inferenceEngine.unloadModel()
+                                        activeModelId = null
                                         activeModelName = null
+                                        prefsStore.setSelectedModel(null, null)
                                     }
                                 }
                             },
@@ -312,10 +540,20 @@ fun MainAppScaffold() {
                                     val workspace = File(storageManager.projectsDir, "task_sandbox")
                                     val result = taskRunner.evaluateTask(activeTask, taskCode, workspace)
                                     taskResult = result
-                                    if (result.isPassed && tasksCompletedCount == 0) {
-                                        tasksCompletedCount = 1
-                                        totalXp += result.earnedXp
+                                    val updatedStats = withContext(Dispatchers.IO) {
+                                        progressRepo.recordTaskEvaluation(
+                                            taskId = activeTask.id,
+                                            taskTitle = activeTask.title,
+                                            userCode = taskCode,
+                                            passed = result.isPassed,
+                                            expectedOutput = result.expectedOutput,
+                                            actualOutput = result.actualOutput,
+                                            feedbackMessage = result.feedbackMessage,
+                                            taskXp = activeTask.xp
+                                        )
                                     }
+                                    totalXp = updatedStats.totalXp
+                                    tasksCompletedCount = updatedStats.completedTasksCount
                                     isRunningTask = false
                                 }
                             },
@@ -342,7 +580,12 @@ fun MainAppScaffold() {
                             onToggleTaskCollapse = { taskTutorViewModel.toggleTaskCardCollapse() },
                             onHideTask = { taskTutorViewModel.hideTaskCard() },
                             onShowTask = { taskTutorViewModel.showTaskCard() },
-                            onShowHint = { taskTutorViewModel.showHint() },
+                            onShowHint = {
+                                taskTutorViewModel.showHint()
+                                scope.launch(Dispatchers.IO) {
+                                    progressRepo.recordHintRevealed(activeTask.id, activeTask.title)
+                                }
+                            },
                             onToggleHintCollapse = { taskTutorViewModel.toggleHintCollapse() },
                             onHideHint = { taskTutorViewModel.hideHint() },
                             onEditorFocused = { taskTutorViewModel.enterEditorFocusMode() },
@@ -434,6 +677,23 @@ fun MainAppScaffold() {
                                     if (res.isSuccess) {
                                         activeModelId = model.id
                                         activeModelName = model.name
+                                        val modelFile = storageManager.getModelFile("${model.id}.gguf")
+                                        database.modelDao().insertOrUpdate(
+                                            LocalModelEntity(
+                                                id = model.id,
+                                                name = model.name,
+                                                fileName = "${model.id}.gguf",
+                                                filePath = modelFile.absolutePath,
+                                                totalSizeBytes = modelFile.length(),
+                                                downloadedBytes = modelFile.length(),
+                                                sha256 = "",
+                                                status = LocalModelStatus.INSTALLED,
+                                                isActive = true,
+                                                downloadUrl = model.download_url,
+                                                installedAt = System.currentTimeMillis()
+                                            )
+                                        )
+                                        prefsStore.setSelectedModel(model.id, model.name)
                                     }
                                 }
                             }

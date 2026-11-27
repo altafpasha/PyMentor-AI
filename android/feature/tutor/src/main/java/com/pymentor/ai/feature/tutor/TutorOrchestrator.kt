@@ -36,7 +36,10 @@ data class TutorChatState(
 class TutorOrchestrator(
     private val inferenceEngine: AiInferenceEngine,
     private val scope: CoroutineScope,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val onPersistMessage: suspend (ChatMessage) -> Unit = {},
+    private val onClearPersistedChat: suspend () -> Unit = {},
+    private val onPersistMode: suspend (TutorMode) -> Unit = {}
 ) {
 
     private val _uiState = MutableStateFlow(TutorChatState())
@@ -44,8 +47,17 @@ class TutorOrchestrator(
 
     private var currentStreamJob: Job? = null
 
+    fun restoreHistory(messages: List<ChatMessage>, mode: TutorMode? = null) {
+        _uiState.value = _uiState.value.copy(
+            messages = messages.map { it.copy(isStreaming = false) },
+            currentMode = mode ?: _uiState.value.currentMode,
+            isGenerating = false
+        )
+    }
+
     fun setMode(mode: TutorMode) {
         _uiState.value = _uiState.value.copy(currentMode = mode, hintLevel = 1)
+        scope.launch(ioDispatcher) { onPersistMode(mode) }
     }
 
     fun updateDraftInput(text: String) {
@@ -114,6 +126,7 @@ class TutorOrchestrator(
         )
 
         currentStreamJob = scope.launch(ioDispatcher) {
+            onPersistMessage(userMsg)
             val builder = StringBuilder()
             try {
                 inferenceEngine.generateStream(prompt, InferenceParams()).collect { chunk ->
@@ -126,6 +139,10 @@ class TutorOrchestrator(
                             } else msg
                         }
                     )
+                }
+                val finalAssistant = _uiState.value.messages.firstOrNull { it.id == assistantMsgId }
+                if (finalAssistant != null && finalAssistant.content.isNotBlank()) {
+                    onPersistMessage(finalAssistant.copy(isStreaming = false))
                 }
             } catch (_: CancellationException) {
                 // Normal cancellation via stopGeneration()
@@ -166,5 +183,6 @@ class TutorOrchestrator(
             hintLevel = 1,
             error = null
         )
+        scope.launch(ioDispatcher) { onClearPersistedChat() }
     }
 }

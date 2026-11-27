@@ -17,6 +17,40 @@ class StorageManager(private val context: Context) {
     val projectsDir: File
         get() = File(context.filesDir, "projects").apply { if (!exists()) mkdirs() }
 
+    fun getDefaultProjectDir(): File =
+        File(projectsDir, "default").apply { if (!exists()) mkdirs() }
+
+    /**
+     * Atomically writes text to [file] via a `.tmp` staging file so crashes never corrupt user code.
+     */
+    fun writeTextAtomic(file: File, content: String) {
+        file.parentFile?.let { if (!it.exists()) it.mkdirs() }
+        val tempFile = File(file.parentFile, "${file.name}.tmp")
+        FileOutputStream(tempFile).use { fos ->
+            fos.write(content.toByteArray(Charsets.UTF_8))
+            fos.fd.sync()
+        }
+        if (file.exists() && !file.delete()) {
+            // If delete fails on some filesystems, renameTo may still overwrite
+        }
+        if (!tempFile.renameTo(file)) {
+            file.writeText(content, Charsets.UTF_8)
+            tempFile.delete()
+        }
+    }
+
+    /**
+     * Safely reads text from [file], recovering from `.tmp` if an atomic write was interrupted.
+     */
+    fun readTextSafe(file: File): String? {
+        val tempFile = File(file.parentFile, "${file.name}.tmp")
+        if (!file.exists() && tempFile.exists()) {
+            tempFile.renameTo(file)
+        }
+        if (!file.exists() || !file.canRead()) return null
+        return runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+    }
+
     fun getModelFile(fileName: String): File {
         return File(modelsDir, fileName)
     }

@@ -68,7 +68,10 @@ data class IdeUiState(
 class IdeViewModel(
     private val pythonExecutor: PythonExecutor,
     private val scope: CoroutineScope,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val onPersistFile: suspend (path: String, content: String) -> Unit = { _, _ -> },
+    private val onPersistTerminal: suspend (fileName: String, output: String, exitCode: Int?) -> Unit = { _, _, _ -> },
+    private val onPersistAutoPair: suspend (Boolean) -> Unit = {}
 ) {
 
     private val historyMap = mutableMapOf<String, EditorHistory>()
@@ -76,6 +79,7 @@ class IdeViewModel(
     val uiState: StateFlow<IdeUiState> = _uiState.asStateFlow()
 
     private var executionJob: Job? = null
+    private var autosaveJob: Job? = null
 
     init {
         val initialFile = _uiState.value.activeFile
@@ -112,6 +116,55 @@ class IdeViewModel(
             isModified = currentFile.isModified || textChanged
         )
         _uiState.value = state.copy(openFiles = updatedFiles)
+        if (textChanged) {
+            scheduleAutosave(currentFile.path, finalValue.text)
+        }
+    }
+
+    fun restorePersistedState(
+        openFiles: List<OpenFile>,
+        activeIndex: Int = 0,
+        terminalOutput: String = "",
+        exitCode: Int? = null,
+        autoPairEnabled: Boolean = true
+    ) {
+        if (openFiles.isEmpty()) return
+        historyMap.clear()
+        openFiles.forEach { file ->
+            getHistory(file.path).recordState(file.textFieldValue)
+        }
+        _uiState.value = _uiState.value.copy(
+            openFiles = openFiles,
+            activeFileIndex = activeIndex.coerceIn(0, openFiles.lastIndex),
+            isRunning = false,
+            terminalOutput = terminalOutput,
+            exitCode = exitCode,
+            autoPairEnabled = autoPairEnabled
+        )
+    }
+
+    private fun scheduleAutosave(path: String, content: String) {
+        autosaveJob?.cancel()
+        autosaveJob = scope.launch(ioDispatcher) {
+            delay(400)
+            onPersistFile(path, content)
+            markFileSaved(path)
+        }
+    }
+
+    fun flushPendingSave() {
+        autosaveJob?.cancel()
+        val file = _uiState.value.activeFile ?: return
+        scope.launch(ioDispatcher) {
+            onPersistFile(file.path, file.content)
+            markFileSaved(file.path)
+        }
+    }
+
+    private fun markFileSaved(path: String) {
+        val state = _uiState.value
+        val updated = state.openFiles.map { if (it.path == path) it.copy(isModified = false) else it }
+        _uiState.value = state.copy(openFiles = updated)
     }
 
     /**
@@ -191,7 +244,9 @@ class IdeViewModel(
     }
 
     fun toggleAutoPair() {
-        _uiState.value = _uiState.value.copy(autoPairEnabled = !_uiState.value.autoPairEnabled)
+        val next = !_uiState.value.autoPairEnabled
+        _uiState.value = _uiState.value.copy(autoPairEnabled = next)
+        scope.launch(ioDispatcher) { onPersistAutoPair(next) }
     }
 
     fun updateSearchQuery(query: String) {
@@ -227,6 +282,7 @@ class IdeViewModel(
         val updatedFiles = state.openFiles.toMutableList()
         updatedFiles[idx] = currentFile.copy(textFieldValue = newTfv, isModified = true)
         _uiState.value = state.copy(openFiles = updatedFiles)
+        scheduleAutosave(currentFile.path, newTfv.text)
     }
 
     fun canUndo(): Boolean {
@@ -247,6 +303,7 @@ class IdeViewModel(
         val updatedFiles = state.openFiles.toMutableList()
         updatedFiles[idx] = currentFile.copy(textFieldValue = restored, isModified = true)
         _uiState.value = state.copy(openFiles = updatedFiles)
+        scheduleAutosave(currentFile.path, restored.text)
     }
 
     fun redo() {
@@ -257,6 +314,7 @@ class IdeViewModel(
         val updatedFiles = state.openFiles.toMutableList()
         updatedFiles[idx] = currentFile.copy(textFieldValue = redone, isModified = true)
         _uiState.value = state.copy(openFiles = updatedFiles)
+        scheduleAutosave(currentFile.path, redone.text)
     }
 
     private fun applyAutoIndentIfNewline(
@@ -327,6 +385,7 @@ class IdeViewModel(
     fun runCode(workspaceDir: File) {
         val activeFile = _uiState.value.activeFile ?: return
         if (_uiState.value.isRunning) return
+        flushPendingSave()
 
         _uiState.value = _uiState.value.copy(
             isRunning = true,
@@ -348,19 +407,23 @@ class IdeViewModel(
                     }
                     is ExecutionEvent.Completed -> {
                         builder.append("\nProcess completed with exit code ${event.exitCode} (${event.durationMs}ms)\n")
+                        val out = builder.toString()
                         _uiState.value = _uiState.value.copy(
-                            terminalOutput = builder.toString(),
+                            terminalOutput = out,
                             isRunning = false,
                             exitCode = event.exitCode
                         )
+                        onPersistTerminal(activeFile.name, out, event.exitCode)
                     }
                     is ExecutionEvent.Timeout -> {
                         builder.append("\n[ERROR] Execution timed out after ${event.timeoutSeconds}s\n")
+                        val out = builder.toString()
                         _uiState.value = _uiState.value.copy(
-                            terminalOutput = builder.toString(),
+                            terminalOutput = out,
                             isRunning = false,
                             exitCode = -1
                         )
+                        onPersistTerminal(activeFile.name, out, -1)
                     }
                     is ExecutionEvent.Cancelled -> {
                         builder.append("\n[INTERRUPTED] Execution stopped by user.\n")
