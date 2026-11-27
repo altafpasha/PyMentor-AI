@@ -20,6 +20,8 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
     object Voice : Screen("voice", "VOICE", Icons.Default.Mic)
     object VoiceModels : Screen("voice_models", "VOICE MODELS", Icons.Default.RecordVoiceOver)
     object Onboarding : Screen("onboarding", "ONBOARDING", Icons.Default.RocketLaunch)
+    object Certificates : Screen("certificates", "CERTIFICATES", Icons.Default.WorkspacePremium)
+    object CertificatePreview : Screen("certificate_preview", "PREVIEW", Icons.Default.Verified)
 }
 
 val BottomNavItems = listOf(

@@ -48,6 +48,7 @@ fun SettingsScreen(
     onOpenVoiceModels: () -> Unit = {},
     onDeleteVoiceData: () -> Unit = {},
     onReopenOnboarding: () -> Unit = {},
+    onOpenCertificates: () -> Unit = {},
     onOpenDeviceProfile: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -522,6 +523,13 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                PyButton(
+                    text = "My Certificates (CodeSec)",
+                    onClick = onOpenCertificates,
+                    isPrimary = false,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Spacer(modifier = Modifier.height(8.dp))
                 PyButton(
                     text = "Reopen Setup Guide",

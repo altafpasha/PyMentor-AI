@@ -31,9 +31,11 @@ class PyMentorTypeConverters {
         TerminalHistoryEntity::class,
         DailyMissionEntity::class,
         TopicMasteryEntity::class,
-        DailyActivityEntity::class
+        DailyActivityEntity::class,
+        CertificateEntity::class,
+        LevelAssessmentEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(PyMentorTypeConverters::class)
@@ -47,6 +49,8 @@ abstract class PyMentorDatabase : RoomDatabase() {
     abstract fun dailyMissionDao(): DailyMissionDao
     abstract fun topicMasteryDao(): TopicMasteryDao
     abstract fun dailyActivityDao(): DailyActivityDao
+    abstract fun certificateDao(): CertificateDao
+    abstract fun levelAssessmentDao(): LevelAssessmentDao
 
     suspend fun <R> runInTransactionCompat(block: suspend () -> R): R = withTransaction(block)
 
@@ -105,6 +109,46 @@ abstract class PyMentorDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `certificates` (
+                        `id` TEXT NOT NULL PRIMARY KEY,
+                        `certificateCode` TEXT NOT NULL,
+                        `userId` TEXT NOT NULL,
+                        `studentName` TEXT NOT NULL,
+                        `level` TEXT NOT NULL,
+                        `courseName` TEXT NOT NULL,
+                        `issueDate` INTEGER NOT NULL,
+                        `finalScore` INTEGER NOT NULL,
+                        `completedLessons` INTEGER NOT NULL,
+                        `completedTasks` INTEGER NOT NULL,
+                        `completedProjects` INTEGER NOT NULL,
+                        `verificationUrl` TEXT,
+                        `pdfPath` TEXT,
+                        `status` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_certificates_level` ON `certificates` (`level`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `level_assessments` (
+                        `level` TEXT NOT NULL PRIMARY KEY,
+                        `bestScore` INTEGER NOT NULL,
+                        `lastScore` INTEGER NOT NULL,
+                        `attempts` INTEGER NOT NULL,
+                        `passed` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): PyMentorDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -112,7 +156,7 @@ abstract class PyMentorDatabase : RoomDatabase() {
                     PyMentorDatabase::class.java,
                     "pymentor_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

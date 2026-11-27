@@ -36,7 +36,10 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.pymentor.ai.benchmark.BenchmarkEngine
 import com.pymentor.ai.benchmark.BenchmarkResult
+import com.pymentor.ai.cert.CertificatePdfGenerator
 import com.pymentor.ai.core.common.NetworkConnectivityMonitor
+import com.pymentor.ai.core.database.CertificateRepository
+import com.pymentor.ai.core.database.LocalCertificateRepository
 import com.pymentor.ai.core.database.ChatMessageEntity
 import com.pymentor.ai.core.database.ConversationEntity
 import com.pymentor.ai.core.database.DailyActivityEntity
@@ -80,6 +83,10 @@ import com.pymentor.ai.runtime.EngineState
 import com.pymentor.ai.ui.navigation.BottomNavItems
 import com.pymentor.ai.ui.navigation.Screen
 import com.pymentor.ai.ui.screens.benchmark.BenchmarkScreen
+import com.pymentor.ai.ui.screens.certificates.CertificatePreviewScreen
+import com.pymentor.ai.ui.screens.certificates.CertificateUnlockDialog
+import com.pymentor.ai.ui.screens.certificates.LevelAssessmentDialog
+import com.pymentor.ai.ui.screens.certificates.MyCertificatesScreen
 import com.pymentor.ai.ui.screens.device.DeviceProfileScreen
 import com.pymentor.ai.ui.screens.home.HomeDashboardScreen
 import com.pymentor.ai.ui.screens.home.HomeDashboardState
@@ -295,6 +302,107 @@ fun MainAppScaffold() {
     var activeTaskHasAttempts by remember { mutableStateOf(false) }
     var proactiveMessage by remember { mutableStateOf<String?>(null) }
     var isStateRestored by remember { mutableStateOf(false) }
+
+    val certRepo: CertificateRepository = remember { LocalCertificateRepository(database) }
+    val pdfGenerator = remember { CertificatePdfGenerator(context) }
+    val earnedCertificates by certRepo.observeCertificates().collectAsState(initial = emptyList())
+    val assessmentScores by certRepo.observeAssessmentScores().collectAsState(initial = emptyMap())
+    var previewCertificate by remember { mutableStateOf<Certificate?>(null) }
+    var newlyUnlockedCertificate by remember { mutableStateOf<Certificate?>(null) }
+    var activeAssessmentLevel by remember { mutableStateOf<CertificationLevel?>(null) }
+    var showEmptyNameCertDialog by remember { mutableStateOf(false) }
+    var pendingDownloadCert by remember { mutableStateOf<Certificate?>(null) }
+
+    val createPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val cert = pendingDownloadCert ?: return@rememberLauncherForActivityResult
+        pendingDownloadCert = null
+        if (uri != null) {
+            scope.launch(Dispatchers.IO) {
+                val pdfFile = pdfGenerator.generatePdf(cert).getOrNull() ?: return@launch
+                certRepo.updatePdfPath(cert.id, pdfFile.absolutePath)
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    pdfFile.inputStream().use { it.copyTo(out) }
+                }
+            }
+        }
+    }
+
+    val downloadCertificatePdf: (Certificate) -> Unit = { cert ->
+        pendingDownloadCert = cert
+        createPdfLauncher.launch(CertificateIdGenerator.buildPdfFileName(cert.level, cert.studentName))
+    }
+
+    val shareCertificatePdf: (Certificate) -> Unit = { cert ->
+        scope.launch {
+            val pdfFile = pdfGenerator.generatePdf(cert).getOrNull()
+            if (pdfFile != null) {
+                certRepo.updatePdfPath(cert.id, pdfFile.absolutePath)
+                val uri = androidx.core.content.FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    pdfFile
+                )
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/pdf"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, "CodeSec ${cert.level.title} Certificate")
+                    putExtra(
+                        Intent.EXTRA_TEXT,
+                        "I earned the CodeSec ${cert.level.title} certificate on PyMentor AI! ID: ${cert.certificateCode}"
+                    )
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(shareIntent, "Share Certificate"))
+            }
+        }
+    }
+
+    val printCertificate: (Certificate) -> Unit = { cert ->
+        scope.launch {
+            val pdfFile = pdfGenerator.generatePdf(cert).getOrNull() ?: return@launch
+            val printManager = context.getSystemService(android.content.Context.PRINT_SERVICE) as android.print.PrintManager
+            val adapter = object : android.print.PrintDocumentAdapter() {
+                override fun onLayout(
+                    oldAttributes: android.print.PrintAttributes?,
+                    newAttributes: android.print.PrintAttributes?,
+                    cancellationSignal: android.os.CancellationSignal?,
+                    callback: LayoutResultCallback?,
+                    extras: Bundle?
+                ) {
+                    if (cancellationSignal?.isCanceled == true) {
+                        callback?.onLayoutCancelled()
+                        return
+                    }
+                    val info = android.print.PrintDocumentInfo.Builder(pdfFile.name)
+                        .setContentType(android.print.PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                        .setPageCount(1)
+                        .build()
+                    callback?.onLayoutFinished(info, true)
+                }
+
+                override fun onWrite(
+                    pages: Array<out android.print.PageRange>?,
+                    destination: android.os.ParcelFileDescriptor?,
+                    cancellationSignal: android.os.CancellationSignal?,
+                    callback: WriteResultCallback?
+                ) {
+                    try {
+                        pdfFile.inputStream().use { input ->
+                            java.io.FileOutputStream(destination?.fileDescriptor).use { output ->
+                                input.copyTo(output)
+                            }
+                        }
+                        callback?.onWriteFinished(arrayOf(android.print.PageRange.ALL_PAGES))
+                    } catch (e: Exception) {
+                        callback?.onWriteFailed(e.message)
+                    }
+                }
+            }
+            printManager.print("CodeSec_${cert.level.codePrefix}", adapter, null)
+        }
+    }
 
     val buildJarvisContext: (AiAction) -> AiTutorContext = { action ->
         val lesson = activeLesson ?: OfflineCurriculum.allLessons.firstOrNull { it.id == currentLessonId }
@@ -796,6 +904,48 @@ fun MainAppScaffold() {
         }
     }
 
+    val certificationProgressList = remember(
+        completedLessonIds,
+        completedTaskIds,
+        projects.size,
+        assessmentScores,
+        earnedCertificates
+    ) {
+        CertificationEngine.evaluateAllLevels(
+            levels = curriculumLevels,
+            completedLessonIds = completedLessonIds,
+            completedTaskIds = completedTaskIds,
+            completedProjectCount = projects.size,
+            assessmentScores = assessmentScores,
+            earnedLevels = earnedCertificates.map { it.level }.toSet()
+        )
+    }
+
+    // Automatic idempotent certificate issuance when all level requirements are met
+    LaunchedEffect(certificationProgressList, prefs.userName, isStateRestored) {
+        if (!isStateRestored) return@LaunchedEffect
+        val eligible = certificationProgressList.firstOrNull { it.isEligibleToIssue } ?: return@LaunchedEffect
+        if (prefs.userName.isBlank()) {
+            showEmptyNameCertDialog = true
+        } else {
+            val issued = certRepo.issueIfEligible(
+                level = eligible.level,
+                studentName = prefs.userName,
+                levels = curriculumLevels,
+                completedLessonIds = completedLessonIds,
+                completedTaskIds = completedTaskIds,
+                completedProjectCount = projects.size
+            )
+            if (issued != null) {
+                val pdfFile = pdfGenerator.generatePdf(issued).getOrNull()
+                if (pdfFile != null) {
+                    certRepo.updatePdfPath(issued.id, pdfFile.absolutePath)
+                }
+                newlyUnlockedCertificate = issued
+            }
+        }
+    }
+
     val dashboardState = HomeDashboardState(
         userName = prefs.userName,
         skillLevel = prefs.skillLevel,
@@ -823,6 +973,7 @@ fun MainAppScaffold() {
         voiceEnabled = prefs.voiceEnabled,
         showUnlockVoiceCard = !prefs.unlockVoiceBannerDismissed &&
             !VoiceModelCatalog.sttModels.any { voiceDownloadManager.isModelInstalled(it) },
+        certificationProgress = certificationProgressList,
         proactiveMessage = if (prefs.proactiveSuggestions) proactiveMessage else null
     )
 
@@ -1004,8 +1155,37 @@ fun MainAppScaffold() {
                                 scope.launch {
                                     prefsStore.updateSettings { it.copy(unlockVoiceBannerDismissed = true) }
                                 }
-                            }
+                            },
+                            onOpenCertificates = { navigateTo(Screen.Certificates.route) }
                         )
+                    }
+                    composable(Screen.Certificates.route) {
+                        MyCertificatesScreen(
+                            studentName = prefs.userName,
+                            certificates = earnedCertificates,
+                            levelProgressList = certificationProgressList,
+                            onBack = { navController.popBackStack() },
+                            onViewCertificate = { cert ->
+                                previewCertificate = cert
+                                navigateTo(Screen.CertificatePreview.route)
+                            },
+                            onDownloadPdf = downloadCertificatePdf,
+                            onShareCertificate = shareCertificatePdf,
+                            onTakeAssessment = { lvl -> activeAssessmentLevel = lvl },
+                            onContinueLearning = { navigateTo(Screen.Learn.route) }
+                        )
+                    }
+                    composable(Screen.CertificatePreview.route) {
+                        val cert = previewCertificate ?: earnedCertificates.lastOrNull()
+                        if (cert != null) {
+                            CertificatePreviewScreen(
+                                certificate = cert,
+                                onBack = { navController.popBackStack() },
+                                onDownloadPdf = { downloadCertificatePdf(cert) },
+                                onShare = { shareCertificatePdf(cert) },
+                                onPrint = { _ -> printCertificate(cert) }
+                            )
+                        }
                     }
                     composable(Screen.Onboarding.route) {
                         val profile = deviceProfile
@@ -1514,6 +1694,7 @@ fun MainAppScaffold() {
                                 }
                             },
                             onOpenDeviceProfile = { navigateTo(Screen.DeviceProfile.route) },
+                            onOpenCertificates = { navigateTo(Screen.Certificates.route) },
                             onReopenOnboarding = {
                                 navController.navigate(Screen.Onboarding.route) {
                                     launchSingleTop = true
@@ -1692,6 +1873,65 @@ fun MainAppScaffold() {
                     }
                 }
             }
+        }
+
+        // Certificate Unlock Celebration
+        newlyUnlockedCertificate?.let { unlocked ->
+            CertificateUnlockDialog(
+                certificate = unlocked,
+                onViewCertificate = {
+                    newlyUnlockedCertificate = null
+                    previewCertificate = unlocked
+                    navigateTo(Screen.CertificatePreview.route)
+                },
+                onDownloadPdf = { downloadCertificatePdf(unlocked) },
+                onShare = { shareCertificatePdf(unlocked) },
+                onContinueNextLevel = {
+                    newlyUnlockedCertificate = null
+                    navigateTo(Screen.Learn.route)
+                },
+                onDismiss = { newlyUnlockedCertificate = null }
+            )
+        }
+
+        // Level Final Assessment Dialog
+        activeAssessmentLevel?.let { lvl ->
+            LevelAssessmentDialog(
+                level = lvl,
+                onSubmitScore = { score ->
+                    scope.launch {
+                        certRepo.recordAssessmentScore(lvl, score)
+                        if (score >= lvl.minimumScore) {
+                            activeAssessmentLevel = null
+                        }
+                    }
+                },
+                onDismiss = { activeAssessmentLevel = null }
+            )
+        }
+
+        // Empty Profile Name Guard for Certificate Issuance
+        if (showEmptyNameCertDialog) {
+            AlertDialog(
+                onDismissRequest = { showEmptyNameCertDialog = false },
+                title = { Text("Profile Name Required") },
+                text = { Text("Add your name before issuing your certificate.") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showEmptyNameCertDialog = false
+                            navigateTo(Screen.Settings.route)
+                        }
+                    ) {
+                        Text("Update Profile", color = PyAccentText)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showEmptyNameCertDialog = false }) {
+                        Text("Later")
+                    }
+                }
+            )
         }
     }
 }

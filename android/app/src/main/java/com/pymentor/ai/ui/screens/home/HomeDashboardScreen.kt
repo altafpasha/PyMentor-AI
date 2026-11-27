@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pymentor.ai.core.database.DailyMissionEntity
 import com.pymentor.ai.core.database.MissionTypes
+import com.pymentor.ai.core.model.CertificationLevel
+import com.pymentor.ai.core.model.LevelCertificationProgress
 import com.pymentor.ai.feature.tasks.LearningRecommendation
 import com.pymentor.ai.feature.tasks.RecommendationTarget
 import com.pymentor.ai.runtime.EngineState
@@ -61,6 +63,7 @@ data class HomeDashboardState(
     val isVoiceSupported: Boolean = false,
     val voiceEnabled: Boolean = true,
     val showUnlockVoiceCard: Boolean = false,
+    val certificationProgress: List<LevelCertificationProgress> = emptyList(),
     val proactiveMessage: String? = null
 )
 
@@ -75,6 +78,7 @@ fun HomeDashboardScreen(
     onDismissProactive: () -> Unit = {},
     onOpenVoiceModels: () -> Unit = {},
     onDismissUnlockVoice: () -> Unit = {},
+    onOpenCertificates: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val greeting = remember {
@@ -146,6 +150,14 @@ fun HomeDashboardScreen(
             RecommendedActivityCard(
                 recommendation = rec,
                 onAction = { onOpenRecommendation(rec) }
+            )
+        }
+
+        // G. Python Certification Progression
+        if (state.certificationProgress.isNotEmpty()) {
+            CertificationProgressionCard(
+                levels = state.certificationProgress,
+                onOpenCertificates = onOpenCertificates
             )
         }
 
@@ -688,6 +700,86 @@ private fun RecommendedActivityCard(
             text = recommendation.actionLabel,
             onClick = onAction,
             isPrimary = false
+        )
+    }
+}
+
+@Composable
+private fun CertificationProgressionCard(
+    levels: List<LevelCertificationProgress>,
+    onOpenCertificates: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(PyCardBackground)
+            .border(1.dp, PySurfaceBorder, RoundedCornerShape(12.dp))
+            .clickable(onClick = onOpenCertificates)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = PyAccentText, modifier = Modifier.size(18.dp))
+                Text("PYTHON CERTIFICATION", style = PySectionHeaderStyle, color = PyAccentText)
+            }
+            Text(
+                text = "${levels.count { it.isEarned }}/3 EARNED",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = PyTextSecondary
+            )
+        }
+
+        Text(
+            text = "Beginner → Intermediate → Advanced",
+            style = PyTypography.bodyMedium,
+            color = PyTextSecondary
+        )
+
+        levels.forEach { prog ->
+            val statusText = when {
+                prog.isEarned -> "EARNED (${prog.assessmentScore ?: 80}%)"
+                !prog.prerequisiteMet -> "LOCKED"
+                else -> "${(prog.progressFraction * 100).toInt()}%"
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = prog.level.tierName,
+                        style = PyTypography.labelMedium,
+                        color = PyTextPrimary
+                    )
+                    Text(
+                        text = statusText,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = if (prog.isEarned) PyStatusSuccess else PyTextSecondary
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { prog.progressFraction },
+                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                    color = if (prog.isEarned) PyStatusSuccess else PySignalOrange,
+                    trackColor = PySurfaceBorder
+                )
+            }
+        }
+
+        PyButton(
+            text = "View Certificates",
+            onClick = onOpenCertificates,
+            isPrimary = false,
+            modifier = Modifier.fillMaxWidth()
         )
     }
 }
