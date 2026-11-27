@@ -76,6 +76,8 @@ dependencies {
     implementation(project(":ai:modelmanager"))
     implementation(project(":ai:prompts"))
     implementation(project(":ai:benchmark"))
+    implementation(project(":ai:voice"))
+    implementation(files("../ai/voice/libs/sherpa-onnx-2.0.3.aar"))
     implementation(project(":python:executor"))
     implementation(project(":python:sandbox"))
     implementation(project(":feature:ide"))

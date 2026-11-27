@@ -28,9 +28,12 @@ class PyMentorTypeConverters {
         LearningStatsEntity::class,
         ProjectRecordEntity::class,
         ProjectFileEntity::class,
-        TerminalHistoryEntity::class
+        TerminalHistoryEntity::class,
+        DailyMissionEntity::class,
+        TopicMasteryEntity::class,
+        DailyActivityEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 @TypeConverters(PyMentorTypeConverters::class)
@@ -41,6 +44,9 @@ abstract class PyMentorDatabase : RoomDatabase() {
     abstract fun learningStatsDao(): LearningStatsDao
     abstract fun projectDao(): ProjectDao
     abstract fun terminalHistoryDao(): TerminalHistoryDao
+    abstract fun dailyMissionDao(): DailyMissionDao
+    abstract fun topicMasteryDao(): TopicMasteryDao
+    abstract fun dailyActivityDao(): DailyActivityDao
 
     suspend fun <R> runInTransactionCompat(block: suspend () -> R): R = withTransaction(block)
 
@@ -50,7 +56,52 @@ abstract class PyMentorDatabase : RoomDatabase() {
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                // Non-destructive schema evolution hook; preserves all user data
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `daily_missions` (
+                        `id` TEXT NOT NULL PRIMARY KEY,
+                        `dateKey` TEXT NOT NULL,
+                        `type` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `difficulty` TEXT NOT NULL,
+                        `progress` INTEGER NOT NULL DEFAULT 0,
+                        `target` INTEGER NOT NULL DEFAULT 1,
+                        `xpReward` INTEGER NOT NULL DEFAULT 20,
+                        `isCompleted` INTEGER NOT NULL DEFAULT 0,
+                        `xpAwarded` INTEGER NOT NULL DEFAULT 0,
+                        `targetTopic` TEXT NOT NULL DEFAULT '',
+                        `createdAt` INTEGER NOT NULL DEFAULT 0,
+                        `completedAt` INTEGER
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `topic_mastery` (
+                        `topic` TEXT NOT NULL PRIMARY KEY,
+                        `attempts` INTEGER NOT NULL DEFAULT 0,
+                        `failures` INTEGER NOT NULL DEFAULT 0,
+                        `completions` INTEGER NOT NULL DEFAULT 0,
+                        `lastPracticedAt` INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `daily_activity` (
+                        `dateKey` TEXT NOT NULL PRIMARY KEY,
+                        `dailyXp` INTEGER NOT NULL DEFAULT 0,
+                        `minutesLearned` INTEGER NOT NULL DEFAULT 0,
+                        `lessonsDone` INTEGER NOT NULL DEFAULT 0,
+                        `tasksDone` INTEGER NOT NULL DEFAULT 0,
+                        `ideRuns` INTEGER NOT NULL DEFAULT 0,
+                        `aiQueries` INTEGER NOT NULL DEFAULT 0,
+                        `missionsDone` INTEGER NOT NULL DEFAULT 0,
+                        `updatedAt` INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
             }
         }
 

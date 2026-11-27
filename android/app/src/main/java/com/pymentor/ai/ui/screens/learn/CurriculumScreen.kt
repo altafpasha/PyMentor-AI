@@ -44,11 +44,18 @@ fun CurriculumScreen(
     completedLessonIds: Set<String> = emptySet(),
     completedTaskIds: Set<String> = emptySet(),
     currentLessonId: String = "L01",
+    currentLessonStep: Int = 0,
+    requestedLessonId: String? = null,
+    requestedStepIndex: Int = 0,
+    onConsumeRequestedLesson: () -> Unit = {},
     totalXp: Int = 0,
     streakDays: Int = 1,
     recommendedLesson: Pair<Lesson, String>? = null,
+    showExamples: Boolean = true,
     onSelectLevel: (Int) -> Unit = {},
     onOpenLesson: (Lesson) -> Unit = {},
+    onStepChanged: (Lesson, Int) -> Unit = { _, _ -> },
+    onQuizAnswered: (CurriculumLevel, Boolean) -> Unit = { _, _ -> },
     onCompleteLesson: (Lesson, Lesson?) -> Unit = { _, _ -> },
     onTryCodeInIde: (Lesson, CurriculumLevel) -> Unit = { _, _ -> },
     onTryTask: ((TaskChallenge) -> Unit)? = null,
@@ -57,6 +64,20 @@ fun CurriculumScreen(
     val allLessons = remember(levels) { levels.flatMap { it.lessons } }
     var activeLevel by remember { mutableStateOf<CurriculumLevel?>(null) }
     var activeLesson by remember { mutableStateOf<Lesson?>(null) }
+    var activeInitialStep by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(requestedLessonId, requestedStepIndex) {
+        if (requestedLessonId != null) {
+            val target = allLessons.firstOrNull { it.id == requestedLessonId }
+            if (target != null) {
+                activeLesson = target
+                activeLevel = levels.firstOrNull { lvl -> lvl.lessons.any { it.id == target.id } }
+                activeInitialStep = requestedStepIndex.coerceIn(0, LessonStep.values().lastIndex)
+                onOpenLesson(target)
+            }
+            onConsumeRequestedLesson()
+        }
+    }
 
     val selectedLesson = activeLesson
     val parentLevel = activeLevel ?: levels.firstOrNull { lvl ->
@@ -66,12 +87,21 @@ fun CurriculumScreen(
     if (selectedLesson != null && parentLevel != null) {
         val currentIdx = allLessons.indexOfFirst { it.id == selectedLesson.id }
         val nextLesson = if (currentIdx != -1) allLessons.getOrNull(currentIdx + 1) else null
+        val initialStep = if (selectedLesson.id == currentLessonId) {
+            maxOf(activeInitialStep, currentLessonStep).coerceIn(0, LessonStep.values().lastIndex)
+        } else {
+            activeInitialStep
+        }
         InteractiveLessonFlow(
             level = parentLevel,
             lesson = selectedLesson,
+            initialStepIndex = initialStep,
             isCompleted = selectedLesson.id in completedLessonIds,
             nextLesson = nextLesson,
+            showExamples = showExamples,
             onBack = { activeLesson = null },
+            onStepChanged = { stepIdx -> onStepChanged(selectedLesson, stepIdx) },
+            onQuizAnswered = { isCorrect -> onQuizAnswered(parentLevel, isCorrect) },
             onTryCodeInIde = { onTryCodeInIde(selectedLesson, parentLevel) },
             onOpenModuleTask = {
                 val task = parentLevel.tasks.firstOrNull()
@@ -85,6 +115,7 @@ fun CurriculumScreen(
             onNextLesson = {
                 if (nextLesson != null) {
                     onOpenLesson(nextLesson)
+                    activeInitialStep = 0
                     activeLesson = nextLesson
                     activeLevel = levels.firstOrNull { lvl -> lvl.lessons.any { it.id == nextLesson.id } }
                 } else {
@@ -429,19 +460,28 @@ private fun ModuleLessonsView(
 private fun InteractiveLessonFlow(
     level: CurriculumLevel,
     lesson: Lesson,
+    initialStepIndex: Int = 0,
     isCompleted: Boolean,
     nextLesson: Lesson?,
+    showExamples: Boolean = true,
     onBack: () -> Unit,
+    onStepChanged: (Int) -> Unit = {},
+    onQuizAnswered: (Boolean) -> Unit = {},
     onTryCodeInIde: () -> Unit,
     onOpenModuleTask: () -> Unit,
     onCompleteLesson: () -> Unit,
     onNextLesson: () -> Unit
 ) {
-    var step by remember(lesson.id) { mutableStateOf(LessonStep.CONCEPT) }
+    val steps = LessonStep.values()
+    var step by remember(lesson.id, initialStepIndex) {
+        mutableStateOf(steps.getOrElse(initialStepIndex.coerceIn(0, steps.lastIndex)) { LessonStep.CONCEPT })
+    }
     var showMistakes by remember(lesson.id) { mutableStateOf(false) }
     var selectedQuizOption by remember(lesson.id) { mutableStateOf<Int?>(null) }
+    var quizReported by remember(lesson.id) { mutableStateOf(false) }
 
     LaunchedEffect(step, lesson.id) {
+        onStepChanged(step.ordinal)
         if (step == LessonStep.COMPLETE && !isCompleted) {
             onCompleteLesson()
         }
@@ -504,7 +544,7 @@ private fun InteractiveLessonFlow(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 9.sp,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        color = if (active) PyBackground else PyTextSecondary,
+                        color = if (active) PyOnAccent else PyTextSecondary,
                         maxLines = 1
                     )
                 }
@@ -574,8 +614,14 @@ private fun InteractiveLessonFlow(
 
                 LessonStep.EXAMPLE -> {
                     InstrumentCard(sectionTitle = "RUNNABLE EXAMPLE", statusDotColor = PySoftAmber) {
-                        if (lesson.codeExample.isNotBlank()) {
+                        if (showExamples && lesson.codeExample.isNotBlank()) {
                             PyCodeBlock(code = lesson.codeExample)
+                        } else if (!showExamples) {
+                            Text(
+                                text = "Code examples are hidden in Learning Preferences. Enable 'Show Examples' in Settings or try it in the IDE.",
+                                style = PyTypography.bodyMedium,
+                                color = PyTextSecondary
+                            )
                         }
                         if (lesson.expectedOutput.isNotBlank()) {
                             Spacer(modifier = Modifier.height(10.dp))
@@ -636,7 +682,13 @@ private fun InteractiveLessonFlow(
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(PyCardElevated)
                                         .border(1.dp, borderColor, RoundedCornerShape(8.dp))
-                                        .clickable { selectedQuizOption = idx }
+                                        .clickable {
+                                            selectedQuizOption = idx
+                                            if (!quizReported || isCorrect) {
+                                                quizReported = true
+                                                onQuizAnswered(isCorrect)
+                                            }
+                                        }
                                         .padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {

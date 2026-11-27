@@ -485,9 +485,9 @@ fun TaskWorkspaceScreen(
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = PyBackground
+                                    color = PyOnAccent
                                 )
-                                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = PyBackground, modifier = Modifier.size(14.dp))
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = PyOnAccent, modifier = Modifier.size(14.dp))
                             }
                         }
                     }

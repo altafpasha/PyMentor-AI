@@ -38,18 +38,27 @@ import com.pymentor.ai.feature.tutor.TutorChatState
 import com.pymentor.ai.prompts.TutorMode
 import com.pymentor.ai.ui.components.*
 import com.pymentor.ai.ui.theme.*
+import com.pymentor.ai.voice.VoiceUiState
 
 @Composable
 fun TutorChatScreen(
     state: TutorChatState,
     activeModelName: String? = null,
     isModelReady: Boolean = false,
+    contextSummary: String = "",
+    voiceState: VoiceUiState = VoiceUiState(),
+    voiceEnabled: Boolean = true,
     onSendMessage: (String) -> Unit,
     onDraftChange: (String) -> Unit = {},
     onModeChange: (TutorMode) -> Unit,
     onStopGeneration: () -> Unit,
     onClearChat: () -> Unit,
     onNextHint: () -> Unit,
+    onToggleVoiceInput: () -> Unit = {},
+    onOpenVoiceAssistant: () -> Unit = {},
+    onStopSpeaking: () -> Unit = {},
+    onSpeakText: (String) -> Unit = {},
+    onDismissProactive: () -> Unit = {},
     onInsertCodeToIde: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -95,7 +104,7 @@ fun TutorChatScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "LOCAL AI",
+                        text = "JARVIS AI MENTOR",
                         style = PyTypography.headlineMedium,
                         color = PyTextPrimary
                     )
@@ -111,6 +120,34 @@ fun TutorChatScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (voiceEnabled) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(PyAccentContainer)
+                                .border(1.dp, PyAccentText.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                                .clickable { onOpenVoiceAssistant() }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = "VOICE",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PyAccentText
+                            )
+                        }
+                    }
+                    if (voiceState.isSpeaking) {
+                        IconButton(onClick = onStopSpeaking, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                Icons.Default.VolumeOff,
+                                contentDescription = "Stop speaking",
+                                tint = PySignalOrange,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                     val statusLabel = when {
                         state.isGenerating -> "GENERATING"
                         isModelReady -> "OFFLINE READY"
@@ -175,10 +212,116 @@ fun TutorChatScreen(
                     Text(
                         text = mode.title.uppercase(),
                         fontFamily = FontFamily.Monospace,
-                        color = if (isSelected) PyBackground else PyTextPrimary,
+                        color = if (isSelected) PyOnAccent else PyTextPrimary,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         fontSize = 11.sp,
                         letterSpacing = 0.5.sp
+                    )
+                }
+            }
+        }
+
+        // Context Awareness Strip + Quick JARVIS Capabilities
+        if (contextSummary.isNotBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 2.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(PyCardElevated)
+                    .border(1.dp, PySurfaceBorderSubtle, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    Icons.Default.Memory,
+                    contentDescription = null,
+                    tint = PySignalOrange,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = contextSummary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    color = PyTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        // Proactive JARVIS Suggestion Banner
+        val proactive = state.proactiveSuggestion
+        if (!proactive.isNullOrBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(PyCardElevated)
+                    .border(1.dp, PySignalOrange.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                    .clickable {
+                        onDismissProactive()
+                        onSendMessage(proactive)
+                    }
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = PySignalOrange, modifier = Modifier.size(15.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = proactive,
+                    style = PyTypography.bodyMedium,
+                    color = PyTextPrimary,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                IconButton(onClick = onDismissProactive, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = PyTextMuted, modifier = Modifier.size(14.dp))
+                }
+            }
+        }
+
+        // Quick JARVIS Capability Chips
+        val quickActions = remember {
+            listOf(
+                Triple("Explain Code", TutorMode.EXPLAIN, "Explain my current code step-by-step."),
+                Triple("Debug Error", TutorMode.DEBUG, "Help me debug my current code or error."),
+                Triple("Give Hint", TutorMode.HINT, "Give me a progressive hint for what I'm working on."),
+                Triple("Quiz Me", TutorMode.QUIZ, "Ask me a short quiz question on my current lesson."),
+                Triple("Summarize Progress", TutorMode.ASK, "Summarize my learning progress and suggest what to focus on next.")
+            )
+        }
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(quickActions, key = { it.first }) { (label, mode, prompt) ->
+                val chipEnabled = !state.isGenerating
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (chipEnabled) PyAccentContainer else PyDisabledBackground)
+                        .border(
+                            1.dp,
+                            if (chipEnabled) PyAccentText.copy(alpha = 0.40f) else PyDisabledBorder,
+                            RoundedCornerShape(6.dp)
+                        )
+                        .clickable(enabled = chipEnabled) {
+                            onModeChange(mode)
+                            onSendMessage(prompt)
+                        }
+                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = label,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (chipEnabled) PyAccentText else PyDisabledText
                     )
                 }
             }
@@ -272,8 +415,8 @@ fun TutorChatScreen(
             }
         }
 
-        // Error Banner
-        val chatError = state.error
+        // Error Banner & Voice Status
+        val chatError = voiceState.error ?: state.error
         if (chatError != null) {
             Box(
                 modifier = Modifier
@@ -289,6 +432,27 @@ fun TutorChatScreen(
             }
         }
 
+        if (voiceState.isListening) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(PySignalOrange.copy(alpha = 0.14f))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PulsingStatusDot(color = PySignalOrange, isPulsing = true)
+                Text(
+                    text = voiceState.partialTranscript.ifBlank { "Listening... Speak your Python question" },
+                    style = PyTypography.bodyMedium,
+                    color = PyTextPrimary,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
         // Compact Multiline Chat Input Bar
         Row(
             modifier = Modifier
@@ -299,6 +463,24 @@ fun TutorChatScreen(
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            if (voiceEnabled && voiceState.isRecognitionAvailable) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (voiceState.isListening) PySignalOrange else PyCardBackground)
+                        .border(1.dp, if (voiceState.isListening) PySignalOrange else PySurfaceBorder, RoundedCornerShape(10.dp))
+                        .clickable { onToggleVoiceInput() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (voiceState.isListening) Icons.Default.MicOff else Icons.Default.Mic,
+                        contentDescription = if (voiceState.isListening) "Stop listening" else "Voice input",
+                        tint = if (voiceState.isListening) PyOnAccent else PyTextPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -352,7 +534,7 @@ fun TutorChatScreen(
                     Icon(
                         Icons.Default.Stop,
                         contentDescription = "Stop",
-                        tint = PyTextPrimary,
+                        tint = androidx.compose.ui.graphics.Color.White,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -362,7 +544,8 @@ fun TutorChatScreen(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (canSend) PySignalOrange else PyCardElevated)
+                        .background(if (canSend) PySignalOrange else PyDisabledBackground)
+                        .border(1.dp, if (canSend) PySignalOrange else PyDisabledBorder, RoundedCornerShape(10.dp))
                         .clickable(enabled = canSend) {
                             val toSend = localDraft
                             localDraft = ""
@@ -374,7 +557,7 @@ fun TutorChatScreen(
                     Icon(
                         Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Send",
-                        tint = if (canSend) PyBackground else PyTextMuted,
+                        tint = if (canSend) PyOnAccent else PyDisabledText,
                         modifier = Modifier.size(17.dp)
                     )
                 }
@@ -514,7 +697,7 @@ private fun ExpandableChatCodeBlock(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        color = PySignalOrange,
+                        color = PyAccentText,
                         modifier = Modifier.clickable { onInsert() }
                     )
                 }
@@ -523,7 +706,7 @@ private fun ExpandableChatCodeBlock(
                         text = "EXPLAIN",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
-                        color = PySoftAmber,
+                        color = PyAccentText,
                         modifier = Modifier.clickable { onExplain() }
                     )
                 }
@@ -585,7 +768,7 @@ private fun ExpandableChatCodeBlock(
                     text = if (expanded) "COLLAPSE" else "SHOW ALL ${lines.size} LINES",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 9.sp,
-                    color = PySoftAmber
+                    color = PyAccentText
                 )
             }
         }
@@ -615,8 +798,8 @@ private fun formatInlineMarkdown(text: String): AnnotatedString {
                 builder.addStyle(
                     SpanStyle(
                         fontFamily = FontFamily.Monospace,
-                        color = PySoftAmber,
-                        background = PyCardElevated
+                        color = PyAccentText,
+                        background = PyBackgroundSecondary
                     ),
                     startOffset,
                     builder.length

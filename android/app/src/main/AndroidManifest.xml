@@ -4,6 +4,9 @@
     <!-- Network permission solely for optional local model downloading from explicit URLs -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Optional permissions for JARVIS voice input and user-enabled learning reminders -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".PyMentorApplication"
@@ -23,6 +26,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".notifications.LearningReminderReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

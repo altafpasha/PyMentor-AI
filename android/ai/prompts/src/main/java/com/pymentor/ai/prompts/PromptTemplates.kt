@@ -46,8 +46,18 @@ data class AiTutorContext(
     val currentAction: AiAction = AiAction.CHAT,
     val completedLessons: List<String> = emptyList(),
     val userLevel: String? = null,
+    val userName: String? = null,
+    val currentTaskTitle: String? = null,
+    val currentTaskRequirements: String? = null,
+    val weakTopics: List<String> = emptyList(),
+    val progressSummary: String? = null,
+    val explanationDepth: String = "Balanced",
+    val responseLength: String = "Concise",
+    val aiPersonalization: Boolean = true,
     val previousAttempts: List<String> = emptyList(),
-    val conversationHistory: List<Pair<String, String>> = emptyList()
+    val conversationHistory: List<Pair<String, String>> = emptyList(),
+    val isVoiceSession: Boolean = false,
+    val maxSpokenSentences: Int = 4
 )
 
 enum class ConversationIntent {
@@ -443,7 +453,22 @@ Answer the student's question concisely using the current lesson context if rele
         } else ""
 
         val contextBlock = buildString {
-            append("\n--- IDE Context ---\n")
+            append("\n--- IDE & Learning Context ---\n")
+            if (context.aiPersonalization) {
+                if (!context.userName.isNullOrBlank()) append("Student: ${context.userName}\n")
+                if (!context.progressSummary.isNullOrBlank()) append("Progress: ${context.progressSummary}\n")
+                if (context.weakTopics.isNotEmpty()) append("Weak Topics: ${context.weakTopics.joinToString(", ")}\n")
+                append("Preferences: depth=${context.explanationDepth}, length=${context.responseLength}\n")
+            }
+            if (!context.currentTaskTitle.isNullOrBlank()) {
+                append("Current Task: ${context.currentTaskTitle}\n")
+                if (!context.currentTaskRequirements.isNullOrBlank()) {
+                    append("Task Requirements: ${context.currentTaskRequirements}\n")
+                }
+            }
+            if (context.previousAttempts.isNotEmpty()) {
+                append("Recent Attempts: ${context.previousAttempts.takeLast(2).joinToString(" | ")}\n")
+            }
             append("File: ${context.fileName} | Language: ${context.language} | Cursor Line: ${context.cursorLine ?: 1}\n")
             if (hasSelection) {
                 append("Selected Code (PRIMARY FOCUS):\n```python\n${context.selectedCode}\n```\n")
@@ -460,11 +485,21 @@ Answer the student's question concisely using the current lesson context if rele
             }
         }
 
+        val voiceRule = if (context.isVoiceSession) {
+            """
+VOICE MENTOR MODE (JARVIS):
+- Speak naturally in ${context.maxSpokenSentences} short conversational sentences.
+- Use simple vocabulary for beginners; explain one concept at a time.
+- Do NOT use Markdown formatting, bullet lists, or tables.
+- Do NOT read raw code symbols aloud; describe what the code does naturally (e.g., "Your print function displays Hello PyMentor").
+- End with a brief encouraging follow-up question when helpful.""".trimIndent()
+        } else ""
+
         return """<|im_start|>system
 $SYSTEM_BASE
 
 $lessonRelevanceRule
-
+${if (voiceRule.isNotEmpty()) "\n$voiceRule\n" else ""}
 $actionInstruction<|im_end|>
 $lessonBlock$historyBlock$contextBlock
 <|im_start|>user

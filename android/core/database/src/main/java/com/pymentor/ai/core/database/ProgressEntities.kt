@@ -104,6 +104,9 @@ interface TaskProgressDao {
 
     @Query("SELECT COALESCE(SUM(xpAwarded), 0) FROM task_progress")
     suspend fun sumAwardedXp(): Int
+
+    @Query("DELETE FROM task_progress")
+    suspend fun clearAll()
 }
 
 @Dao

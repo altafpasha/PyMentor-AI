@@ -184,9 +184,14 @@ fun PyButton(
         else -> PyCardElevated
     }
     val contentColor = when {
-        isDestructive -> PyBackground
-        isPrimary -> PyBackground
+        isDestructive -> Color.White
+        isPrimary -> PyOnAccent
         else -> PyTextPrimary
+    }
+    val borderStroke = when {
+        !enabled -> androidx.compose.foundation.BorderStroke(1.dp, PyDisabledBorder)
+        !isPrimary && !isDestructive -> androidx.compose.foundation.BorderStroke(1.dp, PySurfaceBorder)
+        else -> null
     }
 
     Button(
@@ -194,12 +199,12 @@ fun PyButton(
         modifier = modifier.heightIn(min = 44.dp),
         enabled = enabled,
         shape = RoundedCornerShape(10.dp),
-        border = if (!isPrimary && !isDestructive) androidx.compose.foundation.BorderStroke(1.dp, PySurfaceBorder) else null,
+        border = borderStroke,
         colors = ButtonDefaults.buttonColors(
             containerColor = containerColor,
             contentColor = contentColor,
-            disabledContainerColor = PyCardElevated.copy(alpha = 0.5f),
-            disabledContentColor = PyTextMuted
+            disabledContainerColor = PyDisabledBackground,
+            disabledContentColor = PyDisabledText
         ),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
     ) {
@@ -226,14 +231,14 @@ fun PyButton(
 fun PyBadge(
     text: String,
     modifier: Modifier = Modifier,
-    color: Color = PySignalOrange,
-    backgroundColor: Color = color.copy(alpha = 0.14f)
+    color: Color = PyAccentText,
+    backgroundColor: Color = if (color == PyAccentText || color == PySignalOrange) PyAccentContainer else color.copy(alpha = 0.16f)
 ) {
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
             .background(backgroundColor)
-            .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+            .border(1.dp, color.copy(alpha = 0.50f), RoundedCornerShape(6.dp))
             .padding(horizontal = 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -256,7 +261,7 @@ fun PyProgressBar(
     progress: Float,
     modifier: Modifier = Modifier,
     activeColor: Color = PySignalOrange,
-    trackColor: Color = PyCardElevated
+    trackColor: Color = PySurfaceBorder
 ) {
     val animatedProgress by animateFloatAsState(targetValue = progress.coerceIn(0f, 1f), label = "prog")
     Box(
@@ -335,7 +340,7 @@ fun PySymbolKeyboardBar(
                     modifier = Modifier
                         .height(34.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(if (autoPairEnabled) PySignalOrange.copy(alpha = 0.16f) else PyCardElevated)
+                        .background(if (autoPairEnabled) PyAccentContainer else PyCardElevated)
                         .border(
                             1.dp,
                             if (autoPairEnabled) PySignalOrange else PySurfaceBorder,
@@ -347,7 +352,7 @@ fun PySymbolKeyboardBar(
                 ) {
                     Text(
                         text = "PAIR",
-                        color = if (autoPairEnabled) PySignalOrange else PyTextMuted,
+                        color = if (autoPairEnabled) PyAccentText else PyTextSecondary,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp
@@ -371,7 +376,7 @@ fun PySymbolKeyboardBar(
             ) {
                 Text(
                     text = label,
-                    color = if (isControl) PySignalOrange else PyTextPrimary,
+                    color = if (isControl) PyAccentText else PyTextPrimary,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp,
@@ -396,7 +401,7 @@ fun PyCodeBlock(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(PyCardElevated)
+            .background(PyBackgroundSecondary)
             .border(1.dp, PySurfaceBorder, RoundedCornerShape(12.dp))
             .padding(12.dp)
             .horizontalScroll(rememberScrollState())

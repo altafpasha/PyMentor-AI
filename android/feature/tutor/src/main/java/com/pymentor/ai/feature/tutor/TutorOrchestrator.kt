@@ -36,7 +36,8 @@ data class TutorChatState(
     val draftInput: String = "",
     val isGenerating: Boolean = false,
     val hintLevel: Int = 1,
-    val error: String? = null
+    val error: String? = null,
+    val proactiveSuggestion: String? = null
 )
 
 class TutorOrchestrator(
@@ -52,6 +53,19 @@ class TutorOrchestrator(
     val uiState: StateFlow<TutorChatState> = _uiState.asStateFlow()
 
     private var currentStreamJob: Job? = null
+
+    interface VoiceStreamListener {
+        fun onToken(token: String)
+        fun onCompleted(fullText: String)
+        fun onError(message: String)
+    }
+
+    @Volatile
+    private var voiceStreamListener: VoiceStreamListener? = null
+
+    fun setVoiceStreamListener(listener: VoiceStreamListener?) {
+        voiceStreamListener = listener
+    }
 
     fun restoreHistory(messages: List<ChatMessage>, mode: TutorMode? = null) {
         _uiState.value = _uiState.value.copy(
@@ -81,6 +95,30 @@ class TutorOrchestrator(
 
     fun exitQuiz() {
         _uiState.value = _uiState.value.copy(isQuizActive = false)
+    }
+
+    fun setProactiveSuggestion(suggestion: String?) {
+        _uiState.value = _uiState.value.copy(proactiveSuggestion = suggestion)
+    }
+
+    fun dismissProactiveSuggestion() {
+        _uiState.value = _uiState.value.copy(proactiveSuggestion = null)
+    }
+
+    fun sendContextualMessage(
+        userText: String,
+        context: AiTutorContext
+    ) {
+        val action = when (_uiState.value.currentMode) {
+            TutorMode.EXPLAIN -> AiAction.EXPLAIN
+            TutorMode.HINT -> AiAction.HINT
+            TutorMode.DEBUG -> AiAction.DEBUG
+            TutorMode.REVIEW -> AiAction.REVIEW
+            TutorMode.QUIZ -> AiAction.QUIZ
+            TutorMode.LEARN -> AiAction.TEACH
+            else -> AiAction.CHAT
+        }
+        runIdeAction(action = action, userText = userText, context = context)
     }
 
     fun runIdeAction(
@@ -237,6 +275,7 @@ class TutorOrchestrator(
                 inferenceEngine.generateStream(prompt, InferenceParams()).collect { chunk ->
                     builder.append(chunk.token)
                     val currentContent = builder.toString()
+                    voiceStreamListener?.onToken(chunk.token)
                     _uiState.value = _uiState.value.copy(
                         messages = _uiState.value.messages.map { msg ->
                             if (msg.id == assistantMsgId) {
@@ -248,12 +287,17 @@ class TutorOrchestrator(
                 val finalAssistant = _uiState.value.messages.firstOrNull { it.id == assistantMsgId }
                 if (finalAssistant != null && finalAssistant.content.isNotBlank()) {
                     onPersistMessage(finalAssistant.copy(isStreaming = false))
+                    voiceStreamListener?.onCompleted(finalAssistant.content)
+                } else {
+                    voiceStreamListener?.onCompleted(builder.toString())
                 }
             } catch (_: CancellationException) {
                 // Normal cancellation via stopGeneration()
             } catch (e: Exception) {
+                val errMsg = e.localizedMessage ?: "Generation interrupted"
+                voiceStreamListener?.onError(errMsg)
                 _uiState.value = _uiState.value.copy(
-                    error = e.localizedMessage ?: "Generation interrupted",
+                    error = errMsg,
                     isGenerating = false,
                     messages = _uiState.value.messages.map { msg ->
                         if (msg.id == assistantMsgId) msg.copy(isStreaming = false) else msg

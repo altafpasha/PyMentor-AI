@@ -1,117 +1,558 @@
 package com.pymentor.ai.ui.screens.home
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.pymentor.ai.core.common.Formatters
-import com.pymentor.ai.core.model.DeviceProfile
-import com.pymentor.ai.core.model.ThermalState
+import com.pymentor.ai.core.database.DailyMissionEntity
+import com.pymentor.ai.core.database.MissionTypes
+import com.pymentor.ai.feature.tasks.LearningRecommendation
+import com.pymentor.ai.feature.tasks.RecommendationTarget
 import com.pymentor.ai.runtime.EngineState
-import com.pymentor.ai.runtime.InferenceMetrics
-import com.pymentor.ai.ui.components.*
+import com.pymentor.ai.ui.components.PyBadge
+import com.pymentor.ai.ui.components.PyButton
+import com.pymentor.ai.ui.components.PyMentorLogoMark
 import com.pymentor.ai.ui.navigation.Screen
 import com.pymentor.ai.ui.theme.*
+import java.util.Calendar
 
 data class HomeDashboardState(
-    val activeModelName: String? = null,
-    val inferenceBackend: String = "CPU / NEON",
-    val engineState: EngineState = EngineState.Unloaded,
-    val lastMetrics: InferenceMetrics? = null,
-    val deviceProfile: DeviceProfile? = null,
-    val currentLearningLevel: Int = 1,
-    val currentLearningPath: String = "Introduction to Python",
-    val modulesCompleted: Int = 0,
-    val totalModules: Int = 6,
+    val userName: String = "",
+    val skillLevel: String = "Beginner",
+    val courseTitle: String = "Python Mastery",
+    val currentModuleTitle: String = "Introduction to Python",
+    val currentLessonId: String = "L01",
+    val currentLessonTitle: String = "Hello, Python!",
+    val currentLessonStep: Int = 0,
+    val totalLessonSteps: Int = 5,
+    val hasStartedLearning: Boolean = false,
     val lessonsCompleted: Int = 0,
     val totalLessons: Int = 37,
-    val tasksCompleted: Int = 0,
-    val totalTasks: Int = 20,
-    val totalXp: Int = 0,
+    val dailyXp: Int = 0,
+    val dailyGoalXp: Int = 50,
+    val minutesLearnedToday: Int = 0,
+    val dailyGoalMinutes: Int = 15,
     val streakDays: Int = 1,
-    val activeProjectName: String? = null,
-    val activeProjectFile: String = "main.py",
-    val activeProjectFileCount: Int = 0,
-    val activeProjectLastOpened: String = "Never",
-    val pythonRuntimeStatus: String = "READY",
-    val pythonVersion: String = "Python 3.11 (Local)",
-    val lastPythonExecution: String = "No runs yet",
-    val currentTaskTitle: String = "Your First Output",
-    val currentTaskDifficulty: String = "EASY",
-    val currentTaskCompleted: Boolean = false,
-    val lastAiTopic: String = "No conversations yet",
-    val recentTpsHistory: List<Float> = emptyList(),
-    val recentActivityPoints: List<Float> = emptyList()
+    val missionsCompletedToday: Int = 0,
+    val dailyMissions: List<DailyMissionEntity> = emptyList(),
+    val recommendation: LearningRecommendation? = null,
+    val aiMentorAdvice: String = "Ready to continue your Python session.",
+    val activeModelName: String? = null,
+    val engineState: EngineState = EngineState.Unloaded,
+    val isVoiceSupported: Boolean = false,
+    val voiceEnabled: Boolean = true,
+    val proactiveMessage: String? = null
 )
 
 @Composable
 fun HomeDashboardScreen(
     state: HomeDashboardState,
+    onContinueLearning: (lessonId: String, stepIndex: Int) -> Unit,
     onNavigate: (String) -> Unit,
-    onToggleModelLoad: () -> Unit,
-    onRunQuickPython: () -> Unit,
+    onOpenRecommendation: (LearningRecommendation) -> Unit,
+    onOpenMission: (DailyMissionEntity) -> Unit,
+    onOpenAiVoice: () -> Unit,
+    onDismissProactive: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    BoxWithConstraints(
+    val greeting = remember {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        when (hour) {
+            in 5..11 -> "Good morning"
+            in 12..16 -> "Good afternoon"
+            else -> "Good evening"
+        }
+    }
+
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(PyBackground)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        val columns = when {
-            maxWidth >= 840.dp -> 3
-            maxWidth >= 600.dp -> 2
-            else -> 1
+        // A. Greeting Header + Settings Shortcut
+        GreetingHeader(
+            greeting = greeting,
+            userName = state.userName,
+            skillLevel = state.skillLevel,
+            isModelReady = state.engineState == EngineState.Ready,
+            onOpenSettings = { onNavigate(Screen.Settings.route) }
+        )
+
+        // Optional Proactive JARVIS Tip (restrained, dismissible)
+        if (!state.proactiveMessage.isNullOrBlank()) {
+            ProactiveBanner(
+                message = state.proactiveMessage,
+                onAskAi = { onNavigate(Screen.AI.route) },
+                onDismiss = onDismissProactive
+            )
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            // Header
-            DashboardHeader(state = state)
+        // B. Continue Learning Card (Most Prominent)
+        ContinueLearningCard(
+            state = state,
+            onContinue = { onContinueLearning(state.currentLessonId, state.currentLessonStep) }
+        )
 
-            val cards: List<@Composable () -> Unit> = listOf(
-                { AiEngineCard(state = state, onToggleModelLoad = onToggleModelLoad, onSelectModel = { onNavigate(Screen.Models.route) }) },
-                { LearningProgressCard(state = state, onContinue = { onNavigate(Screen.Learn.route) }) },
-                { TaskSystemCard(state = state, onContinue = { onNavigate(Screen.Tasks.route) }) },
-                { ActiveProjectCard(state = state, onOpen = { onNavigate(Screen.IDE.route) }, onBrowse = { onNavigate(Screen.Projects.route) }) },
-                { DeviceProfileCard(state = state, onInspect = { onNavigate(Screen.DeviceProfile.route) }) },
-                { PythonRuntimeCard(state = state, onRun = onRunQuickPython, onOpenTerminal = { onNavigate(Screen.IDE.route) }) },
-                { SystemPerformanceCard(state = state, onBenchmark = { onNavigate(Screen.Benchmark.route) }) },
-                { RecentActivityCard(state = state, onOpenAi = { onNavigate(Screen.AI.route) }) }
+        // C. Daily Learning Progress
+        DailyProgressStrip(state = state)
+
+        // D. Daily Missions (3 personalized tasks)
+        DailyMissionsSection(
+            missions = state.dailyMissions,
+            onOpenMission = onOpenMission
+        )
+
+        // E. Compact AI Mentor Card
+        AiMentorCompactCard(
+            state = state,
+            onOpenChat = { onNavigate(Screen.AI.route) },
+            onStartVoice = onOpenAiVoice
+        )
+
+        // F. Recommended Next Activity (Exactly 1 clear recommendation)
+        state.recommendation?.let { rec ->
+            RecommendedActivityCard(
+                recommendation = rec,
+                onAction = { onOpenRecommendation(rec) }
             )
+        }
 
-            // Responsive Adaptive Grid
-            if (columns == 1) {
-                cards.forEach { card -> card() }
-            } else {
-                val rows = cards.chunked(columns)
-                rows.forEach { rowCards ->
+        Spacer(modifier = Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun GreetingHeader(
+    greeting: String,
+    userName: String,
+    skillLevel: String,
+    isModelReady: Boolean,
+    onOpenSettings: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f)
+        ) {
+            PyMentorLogoMark(size = 38.dp)
+            Spacer(modifier = Modifier.width(12.dp))
+            Column {
+                val title = if (userName.isNotBlank()) "$greeting, ${userName.trim()}" else greeting
+                Text(
+                    text = title,
+                    style = PyTypography.headlineMedium.copy(fontFamily = FontFamily.SansSerif),
+                    color = PyTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = skillLevel.uppercase(),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.8.sp,
+                        color = PyAccentText
+                    )
+                    Text("·", color = PyTextMuted, fontSize = 11.sp)
+                    Text(
+                        text = if (isModelReady) "JARVIS READY" else "OFFLINE MODE",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.8.sp,
+                        color = if (isModelReady) PyStatusSuccess else PyTextSecondary
+                    )
+                }
+            }
+        }
+
+        IconButton(
+            onClick = onOpenSettings,
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(PyCardBackground)
+                .border(1.dp, PySurfaceBorder, CircleShape)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Settings,
+                contentDescription = "Settings",
+                tint = PyTextPrimary,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProactiveBanner(
+    message: String,
+    onAskAi: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(PyCardElevated)
+            .border(1.dp, PySignalOrange.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+            .clickable(onClick = onAskAi)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Default.AutoAwesome,
+            contentDescription = null,
+            tint = PySignalOrange,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = message,
+            style = PyTypography.bodyMedium,
+            color = PyTextPrimary,
+            modifier = Modifier.weight(1f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = "Dismiss",
+                tint = PyTextMuted,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContinueLearningCard(
+    state: HomeDashboardState,
+    onContinue: () -> Unit
+) {
+    val totalLessons = state.totalLessons.coerceAtLeast(1)
+    val courseProgress = (state.lessonsCompleted.toFloat() / totalLessons.toFloat()).coerceIn(0f, 1f)
+    val stepIndex = state.currentLessonStep.coerceIn(0, state.totalLessonSteps - 1)
+    val lessonProgress = if (state.hasStartedLearning) {
+        ((stepIndex + 1).toFloat() / state.totalLessonSteps.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    val stepNames = listOf("Concept", "Example", "Check", "Practice", "Done")
+    val stepLabel = stepNames.getOrElse(stepIndex) { "Concept" }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(PyCardBackground)
+            .border(1.5.dp, PySignalOrange.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+            .padding(16.dp)
+            .animateContentSize()
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = state.courseTitle.uppercase(),
+                style = PySectionHeaderStyle,
+                color = PyAccentText
+            )
+            PyBadge(
+                text = "${state.lessonsCompleted}/${state.totalLessons} LESSONS",
+                color = PyAccentText,
+                backgroundColor = PyAccentContainer
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Text(
+            text = state.currentModuleTitle,
+            style = PyTypography.labelMedium,
+            color = PyTextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = state.currentLessonTitle,
+            style = PyTypography.headlineMedium.copy(fontFamily = FontFamily.SansSerif),
+            color = PyTextPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Lesson step progress
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = if (state.hasStartedLearning) "Lesson Step: $stepLabel (${stepIndex + 1}/${state.totalLessonSteps})" else "Ready to begin",
+                style = PyTypography.labelSmall,
+                color = PyTextSecondary
+            )
+            Text(
+                text = "Course ${(courseProgress * 100).toInt()}%",
+                style = PyTypography.labelSmall,
+                color = PyTextSecondary
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        LinearProgressIndicator(
+            progress = { if (state.hasStartedLearning) lessonProgress else courseProgress },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp)),
+            color = PySignalOrange,
+            trackColor = PySurfaceBorder
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        PyButton(
+            text = if (state.hasStartedLearning) "Continue Learning" else "Start Learning",
+            onClick = onContinue,
+            icon = Icons.Default.PlayArrow,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun DailyProgressStrip(state: HomeDashboardState) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(PyCardBackground)
+            .border(1.dp, PySurfaceBorder, RoundedCornerShape(12.dp))
+            .padding(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "TODAY'S PROGRESS",
+                style = PySectionHeaderStyle,
+                color = PyTextSecondary
+            )
+            Text(
+                text = "GOAL: ${state.dailyGoalXp} XP · ${state.dailyGoalMinutes} MIN",
+                style = PyTypography.labelSmall,
+                color = PyTextMuted
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            DailyStatTile(
+                label = "DAILY XP",
+                value = "${state.dailyXp}/${state.dailyGoalXp}",
+                accent = PyAccentText,
+                modifier = Modifier.weight(1f)
+            )
+            DailyStatTile(
+                label = "STREAK",
+                value = "${state.streakDays}D",
+                accent = PyAccentText,
+                modifier = Modifier.weight(1f)
+            )
+            DailyStatTile(
+                label = "MINUTES",
+                value = "${state.minutesLearnedToday}m",
+                accent = PyStatusInfo,
+                modifier = Modifier.weight(1f)
+            )
+            DailyStatTile(
+                label = "MISSIONS",
+                value = "${state.missionsCompletedToday}/${state.dailyMissions.size.coerceAtLeast(3)}",
+                accent = PyStatusSuccess,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun DailyStatTile(
+    label: String,
+    value: String,
+    accent: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(PyCardElevated)
+            .border(1.dp, PySurfaceBorderSubtle, RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = value,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp,
+            color = accent,
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = label,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 9.sp,
+            color = PyTextSecondary,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun DailyMissionsSection(
+    missions: List<DailyMissionEntity>,
+    onOpenMission: (DailyMissionEntity) -> Unit
+) {
+    if (missions.isEmpty()) return
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(PyCardBackground)
+            .border(1.dp, PySurfaceBorder, RoundedCornerShape(12.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "DAILY MISSIONS",
+                style = PySectionHeaderStyle,
+                color = PyTextSecondary
+            )
+            val doneCount = missions.count { it.isCompleted }
+            Text(
+                text = "$doneCount/${missions.size} COMPLETE",
+                style = PyTypography.labelSmall,
+                color = if (doneCount == missions.size) PyStatusSuccess else PyAccentText
+            )
+        }
+
+        missions.forEach { mission ->
+            val progressFrac = (mission.progress.toFloat() / mission.target.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(PyCardElevated)
+                    .border(
+                        1.dp,
+                        if (mission.isCompleted) PyStatusSuccess.copy(alpha = 0.5f) else PySurfaceBorderSubtle,
+                        RoundedCornerShape(10.dp)
+                    )
+                    .clickable(enabled = !mission.isCompleted) { onOpenMission(mission) }
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = if (mission.isCompleted) Icons.Default.CheckCircle else missionIcon(mission.type),
+                    contentDescription = null,
+                    tint = if (mission.isCompleted) PyStatusSuccess else PySignalOrange,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        rowCards.forEach { card ->
-                            Box(modifier = Modifier.weight(1f)) {
-                                card()
-                            }
-                        }
-                        repeat(columns - rowCards.size) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
+                        Text(
+                            text = mission.title,
+                            style = PyTypography.titleMedium,
+                            color = if (mission.isCompleted) PyTextSecondary else PyTextPrimary,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        PyBadge(
+                            text = if (mission.isCompleted) "DONE" else "+${mission.xpReward} XP",
+                            color = if (mission.isCompleted) PyStatusSuccess else PyAccentText,
+                            backgroundColor = if (mission.isCompleted) PyStatusSuccess.copy(alpha = 0.16f) else PyAccentContainer
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = mission.description,
+                        style = PyTypography.bodyMedium,
+                        color = PyTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LinearProgressIndicator(
+                            progress = { progressFrac },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp)),
+                            color = if (mission.isCompleted) PyStatusSuccess else PySignalOrange,
+                            trackColor = PySurfaceBorder
+                        )
+                        Text(
+                            text = "${mission.progress}/${mission.target}",
+                            style = PyTypography.labelSmall,
+                            color = PyTextSecondary
+                        )
                     }
                 }
             }
@@ -120,468 +561,133 @@ fun HomeDashboardScreen(
 }
 
 @Composable
-private fun DashboardHeader(state: HomeDashboardState) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
-            ) {
-                PyMentorLogoMark(size = 36.dp)
-                Spacer(modifier = Modifier.width(12.dp))
-                Column {
-                    Text(
-                        text = "PYMENTOR AI",
-                        style = PyTypography.displayLarge,
-                        color = PyTextPrimary
-                    )
-                    Text(
-                        text = "OFFLINE DEVELOPMENT SYSTEM",
-                        style = PySectionHeaderStyle,
-                        color = PyTextSecondary
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 6.dp)
-            ) {
-                PulsingStatusDot(color = PySignalOrange, isPulsing = true, size = 7.dp)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "READY",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
-                    letterSpacing = 0.8.sp,
-                    color = PyTextPrimary,
-                    maxLines = 1
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Compact telemetry status strip
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            PyBadge(
-                text = state.activeModelName ?: "NO MODEL",
-                color = if (state.engineState == EngineState.Ready) PyStatusSuccess else PyTextSecondary
-            )
-            PyBadge(
-                text = "TIER: ${state.deviceProfile?.performanceTier?.label ?: "SCANNING"}",
-                color = PySoftAmber
-            )
-            PyBadge(
-                text = "PY: ${state.pythonRuntimeStatus}",
-                color = PyStatusInfo
-            )
-        }
-    }
-}
-
-@Composable
-private fun AiEngineCard(
+private fun AiMentorCompactCard(
     state: HomeDashboardState,
-    onToggleModelLoad: () -> Unit,
-    onSelectModel: () -> Unit
+    onOpenChat: () -> Unit,
+    onStartVoice: () -> Unit
 ) {
-    val isReady = state.engineState == EngineState.Ready
-    val isGenerating = state.engineState == EngineState.Generating
-    val statusText = when (state.engineState) {
-        EngineState.Unloaded -> "MODEL NOT LOADED"
-        EngineState.Loading -> "LOADING WEIGHTS..."
-        EngineState.Ready -> "STATUS: READY"
-        EngineState.Generating -> "STATUS: GENERATING"
-        EngineState.Stopping -> "STATUS: STOPPING"
-        is EngineState.Error -> "STATUS: ERROR"
-    }
-
-    InstrumentCard(
-        sectionNumber = "01",
-        sectionTitle = "AI ENGINE",
-        statusDotColor = if (isReady || isGenerating) PySignalOrange else PyTextMuted,
-        isStatusPulsing = isGenerating || isReady
-    ) {
-        Text(
-            text = (state.activeModelName ?: "MODEL NOT LOADED").uppercase(),
-            style = PyTypography.headlineMedium,
-            color = if (state.activeModelName != null) PyTextPrimary else PyTextMuted
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = "${state.inferenceBackend} · $statusText",
-            style = PyTypography.labelSmall,
-            color = if (isReady) PyStatusSuccess else PyTextSecondary
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        val tps = state.lastMetrics?.tokensPerSecond
-        if (tps != null && tps > 0.0) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom
-            ) {
-                Column {
-                    Text(
-                        text = String.format("%.1f", tps),
-                        style = PyTelemetryNumberStyle,
-                        color = PyTextPrimary
-                    )
-                    Text(
-                        text = "TOKENS / SEC",
-                        style = PyTypography.labelSmall,
-                        color = PyTextSecondary
-                    )
-                }
-                Box(modifier = Modifier.width(140.dp)) {
-                    MiniBarChart(values = state.recentTpsHistory)
-                }
-            }
-        } else {
-            Text(
-                text = "METRICS UNAVAILABLE",
-                style = PyTypography.labelSmall,
-                color = PyTextMuted
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            SignalWave(isActive = isGenerating)
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            PyButton(
-                text = if (isReady) "Unload" else "Models",
-                onClick = if (isReady) onToggleModelLoad else onSelectModel,
-                isPrimary = !isReady,
-                modifier = Modifier.weight(1f)
-            )
-            if (isReady) {
-                PyButton(
-                    text = "Catalog",
-                    onClick = onSelectModel,
-                    isPrimary = false,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun DeviceProfileCard(
-    state: HomeDashboardState,
-    onInspect: () -> Unit
-) {
-    val profile = state.deviceProfile
-    val totalRam = profile?.totalRamBytes ?: 0L
-    val availRam = profile?.availableRamBytes ?: 0L
-    val usedFraction = if (totalRam > 0) ((totalRam - availRam).toFloat() / totalRam.toFloat()).coerceIn(0f, 1f) else 0f
-
-    InstrumentCard(
-        sectionNumber = "02",
-        sectionTitle = "DEVICE PROFILE",
-        statusDotColor = if (profile != null) PyStatusSuccess else PyTextMuted,
-        onClick = onInspect
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(PyCardBackground)
+            .border(1.dp, PySurfaceBorder, RoundedCornerShape(12.dp))
+            .padding(14.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            DotRing(
-                progress = usedFraction,
-                centerValue = if (totalRam > 0) "${(usedFraction * 100).toInt()}%" else "--",
-                centerLabel = "RAM USED"
-            )
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                TelemetryLine("RAM", if (totalRam > 0) Formatters.formatBytes(totalRam) else "UNAVAILABLE")
-                TelemetryLine("CPU", if (profile != null) "${profile.cpuCores} CORES · ${profile.cpuArchitecture}" else "UNAVAILABLE")
-                TelemetryLine("GPU", profile?.gpuName ?: "UNAVAILABLE")
-                TelemetryLine("VULKAN", if (profile?.isVulkanSupported == true) "SUPPORTED" else "CPU FALLBACK")
-                TelemetryLine("TIER", profile?.performanceTier?.label?.uppercase() ?: "UNKNOWN", highlight = true)
-            }
-        }
-    }
-}
-
-@Composable
-private fun LearningProgressCard(
-    state: HomeDashboardState,
-    onContinue: () -> Unit
-) {
-    InstrumentCard(
-        sectionNumber = "03",
-        sectionTitle = "LEARNING PROGRESS",
-        statusDotColor = PySoftAmber
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Psychology,
+                    contentDescription = null,
+                    tint = PySignalOrange,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "LEVEL ${state.currentLearningLevel} · ${state.currentLearningPath.uppercase()}",
-                    style = PyTypography.titleMedium,
+                    text = "JARVIS AI MENTOR",
+                    style = PySectionHeaderStyle,
                     color = PyTextPrimary
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "MODULES: ${state.modulesCompleted}/${state.totalModules} · LESSONS: ${state.lessonsCompleted}/${state.totalLessons}",
-                    style = PyTypography.labelSmall,
-                    color = PyTextSecondary
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "TASKS: ${state.tasksCompleted}/${state.totalTasks} · ${state.streakDays}D STREAK",
-                    style = PyTypography.labelSmall,
-                    color = PyTextMuted
-                )
             }
             Text(
-                text = "${state.totalXp} XP",
-                style = PyTelemetryNumberStyle,
-                color = PySignalOrange
+                text = (state.activeModelName ?: "CONTEXT READY").uppercase(),
+                style = PyTypography.labelSmall,
+                color = if (state.engineState == EngineState.Ready) PyStatusSuccess else PyTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-        PyProgressBar(
-            progress = if (state.totalLessons > 0) state.lessonsCompleted.toFloat() / state.totalLessons.toFloat() else 0f
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        ProgressDots(
-            totalSteps = state.totalModules.coerceAtLeast(1),
-            completedSteps = state.modulesCompleted.coerceIn(0, state.totalModules.coerceAtLeast(1))
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        PyButton(
-            text = "Continue Learning",
-            onClick = onContinue,
-            icon = Icons.Default.School,
-            isPrimary = false,
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
+        Spacer(modifier = Modifier.height(8.dp))
 
-@Composable
-private fun ActiveProjectCard(
-    state: HomeDashboardState,
-    onOpen: () -> Unit,
-    onBrowse: () -> Unit
-) {
-    InstrumentCard(
-        sectionNumber = "04",
-        sectionTitle = "ACTIVE PROJECT",
-        statusDotColor = if (state.activeProjectName != null) PyStatusSuccess else PyTextMuted
-    ) {
         Text(
-            text = (state.activeProjectName ?: "NO ACTIVE PROJECT").uppercase(),
-            style = PyTypography.headlineMedium,
-            color = PyTextPrimary
+            text = state.aiMentorAdvice,
+            style = PyTypography.bodyMedium,
+            color = PyTextSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
         )
-        Spacer(modifier = Modifier.height(6.dp))
-        TelemetryLine("FILE", state.activeProjectFile)
-        TelemetryLine("FILES", "${state.activeProjectFileCount}")
-        TelemetryLine("OPENED", state.activeProjectLastOpened)
 
         Spacer(modifier = Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PyButton(
-                text = "Quick Open",
-                onClick = onOpen,
-                icon = Icons.Default.Code,
-                modifier = Modifier.weight(1f)
-            )
-            PyButton(
-                text = "Projects",
-                onClick = onBrowse,
-                isPrimary = false,
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
 
-@Composable
-private fun PythonRuntimeCard(
-    state: HomeDashboardState,
-    onRun: () -> Unit,
-    onOpenTerminal: () -> Unit
-) {
-    InstrumentCard(
-        sectionNumber = "05",
-        sectionTitle = "PYTHON RUNTIME",
-        statusDotColor = PyStatusSuccess,
-        isStatusPulsing = state.pythonRuntimeStatus == "RUNNING"
-    ) {
-        Text(
-            text = state.pythonVersion.uppercase(),
-            style = PyTypography.titleMedium,
-            color = PyTextPrimary
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        TelemetryLine("STATUS", state.pythonRuntimeStatus, highlight = true)
-        TelemetryLine("LAST RUN", state.lastPythonExecution)
-
-        Spacer(modifier = Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PyButton(
-                text = "Run",
-                onClick = onRun,
-                icon = Icons.Default.PlayArrow,
-                isPrimary = false,
-                modifier = Modifier.weight(1f)
-            )
-            PyButton(
-                text = "Terminal",
-                onClick = onOpenTerminal,
-                icon = Icons.Default.Terminal,
-                isPrimary = false,
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun TaskSystemCard(
-    state: HomeDashboardState,
-    onContinue: () -> Unit
-) {
-    InstrumentCard(
-        sectionNumber = "06",
-        sectionTitle = "TASK SYSTEM",
-        statusDotColor = if (state.currentTaskCompleted) PyStatusSuccess else PySignalOrange
-    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = state.currentTaskTitle.uppercase(),
-                style = PyTypography.titleMedium,
-                color = PyTextPrimary,
+            PyButton(
+                text = "Ask JARVIS",
+                onClick = onOpenChat,
+                icon = Icons.AutoMirrored.Filled.ArrowForward,
+                isPrimary = false,
                 modifier = Modifier.weight(1f)
             )
-            PyBadge(text = state.currentTaskDifficulty, color = PySoftAmber)
+            if (state.isVoiceSupported && state.voiceEnabled) {
+                PyButton(
+                    text = "Voice",
+                    onClick = onStartVoice,
+                    icon = Icons.Default.Mic,
+                    isPrimary = true
+                )
+            }
         }
-        Spacer(modifier = Modifier.height(6.dp))
-        TelemetryLine("COMPLETED", "${state.tasksCompleted} / ${state.totalTasks}")
-        Spacer(modifier = Modifier.height(8.dp))
-        PyProgressBar(
-            progress = if (state.totalTasks > 0) state.tasksCompleted.toFloat() / state.totalTasks else 0f
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        PyButton(
-            text = "Continue Challenge",
-            onClick = onContinue,
-            icon = Icons.Default.Code,
-            modifier = Modifier.fillMaxWidth()
-        )
     }
 }
 
 @Composable
-private fun SystemPerformanceCard(
-    state: HomeDashboardState,
-    onBenchmark: () -> Unit
-) {
-    val profile = state.deviceProfile
-    val ramUsage = if (profile != null && profile.totalRamBytes > 0) {
-        ((profile.totalRamBytes - profile.availableRamBytes).toFloat() / profile.totalRamBytes.toFloat()).coerceIn(0f, 1f)
-    } else 0f
-
-    val thermal = profile?.thermalState ?: ThermalState.UNKNOWN
-    val thermalColor = when (thermal) {
-        ThermalState.NOMINAL, ThermalState.FAIR -> PyStatusSuccess
-        ThermalState.SERIOUS -> PyStatusWarning
-        ThermalState.CRITICAL, ThermalState.EMERGENCY, ThermalState.SHUTDOWN -> PyStatusError
-        ThermalState.UNKNOWN -> PyTextMuted
-    }
-
-    InstrumentCard(
-        sectionNumber = "07",
-        sectionTitle = "SYSTEM PERFORMANCE",
-        statusDotColor = thermalColor,
-        onClick = onBenchmark
-    ) {
-        DotGrid(fillFraction = ramUsage, columns = 12, rows = 3)
-        Spacer(modifier = Modifier.height(10.dp))
-        TelemetryLine(
-            "MEMORY",
-            if (profile != null) "${Formatters.formatBytes(profile.availableRamBytes)} FREE" else "UNAVAILABLE"
-        )
-        TelemetryLine("THERMAL", thermal.label.uppercase())
-        TelemetryLine(
-            "MODEL RUNTIME",
-            if (state.engineState == EngineState.Ready) "ACTIVE (${state.inferenceBackend})" else "IDLE"
-        )
-    }
-}
-
-@Composable
-private fun RecentActivityCard(
-    state: HomeDashboardState,
-    onOpenAi: () -> Unit
-) {
-    InstrumentCard(
-        sectionNumber = "08",
-        sectionTitle = "RECENT ACTIVITY",
-        statusDotColor = PyStatusInfo,
-        onClick = onOpenAi
-    ) {
-        ActivityLine(points = state.recentActivityPoints)
-        Spacer(modifier = Modifier.height(10.dp))
-        TelemetryLine("PROJECT", state.activeProjectName ?: "NONE")
-        TelemetryLine("TASK", state.currentTaskTitle)
-        TelemetryLine("AI CHAT", state.lastAiTopic)
-    }
-}
-
-@Composable
-private fun TelemetryLine(
-    label: String,
-    value: String,
-    highlight: Boolean = false
+private fun RecommendedActivityCard(
+    recommendation: LearningRecommendation,
+    onAction: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .clip(RoundedCornerShape(12.dp))
+            .background(PyCardBackground)
+            .border(1.dp, PySurfaceBorder, RoundedCornerShape(12.dp))
+            .clickable(onClick = onAction)
+            .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = label.uppercase(),
-            fontFamily = FontFamily.Monospace,
-            fontSize = 10.sp,
-            letterSpacing = 0.8.sp,
-            color = PyTextMuted
-        )
-        Text(
-            text = value,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = if (highlight) FontWeight.Bold else FontWeight.Medium,
-            fontSize = 11.sp,
-            color = if (highlight) PySignalOrange else PyTextPrimary
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "RECOMMENDED NEXT",
+                style = PySectionHeaderStyle,
+                color = PyAccentText
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = recommendation.title,
+                style = PyTypography.titleMedium,
+                color = PyTextPrimary
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = recommendation.reason,
+                style = PyTypography.bodyMedium,
+                color = PyTextSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        PyButton(
+            text = recommendation.actionLabel,
+            onClick = onAction,
+            isPrimary = false
         )
     }
+}
+
+private fun missionIcon(type: String) = when (type) {
+    MissionTypes.COMPLETE_LESSON -> Icons.Default.School
+    MissionTypes.COMPLETE_TASKS -> Icons.Default.CheckCircleOutline
+    MissionTypes.RUN_IDE -> Icons.Default.Code
+    MissionTypes.ASK_AI -> Icons.Default.Psychology
+    MissionTypes.REVIEW_WEAK_TOPIC -> Icons.Default.Refresh
+    MissionTypes.COMPLETE_QUIZ -> Icons.Default.Quiz
+    else -> Icons.Default.Star
 }

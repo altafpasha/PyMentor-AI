@@ -70,6 +70,10 @@ fun MobileIdeScreen(
     state: IdeUiState,
     tutorState: TutorChatState = TutorChatState(),
     isModelReady: Boolean = false,
+    editorFontSizeSp: Int = 14,
+    showLineNumbers: Boolean = true,
+    syntaxHighlighting: Boolean = true,
+    wordWrap: Boolean = false,
     onTextFieldValueChange: (TextFieldValue) -> Unit,
     onInsertShortcut: (String) -> Unit,
     onToggleAutoPair: () -> Unit = {},
@@ -353,43 +357,55 @@ fun MobileIdeScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 8.dp, vertical = 8.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(end = 10.dp),
-                    horizontalAlignment = Alignment.End
-                ) {
-                    lines.indices.forEach { idx ->
-                        val isCurrentLine = (idx + 1) == state.cursorLineNumber
-                        Text(
-                            text = "${idx + 1}",
-                            color = if (isCurrentLine) PySignalOrange else PyTextMuted,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = if (isCurrentLine) FontWeight.Bold else FontWeight.Normal,
-                            fontSize = 12.sp,
-                            lineHeight = 19.sp
-                        )
+                val codeFontSize = editorFontSizeSp.coerceIn(11, 22).sp
+                val codeLineHeight = (editorFontSizeSp.coerceIn(11, 22) + 6).sp
+
+                if (showLineNumbers) {
+                    Column(
+                        modifier = Modifier.padding(end = 10.dp),
+                        horizontalAlignment = Alignment.End
+                    ) {
+                        lines.indices.forEach { idx ->
+                            val isCurrentLine = (idx + 1) == state.cursorLineNumber
+                            Text(
+                                text = "${idx + 1}",
+                                color = if (isCurrentLine) PySignalOrange else PyTextMuted,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = if (isCurrentLine) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = (editorFontSizeSp.coerceIn(11, 22) - 1).sp,
+                                lineHeight = codeLineHeight
+                            )
+                        }
                     }
+
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .fillMaxHeight()
+                            .background(PySurfaceBorderSubtle)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
                 }
 
                 Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .fillMaxHeight()
-                        .background(PySurfaceBorderSubtle)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState())
+                    modifier = if (wordWrap) {
+                        Modifier.weight(1f)
+                    } else {
+                        Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState())
+                    }
                 ) {
                     BasicTextField(
                         value = activeTfv,
                         onValueChange = onTextFieldValueChange,
-                        textStyle = PyCodeStyle.copy(color = PyTextPrimary),
+                        textStyle = PyCodeStyle.copy(
+                            color = PyTextPrimary,
+                            fontSize = codeFontSize,
+                            lineHeight = codeLineHeight
+                        ),
                         cursorBrush = SolidColor(PySignalOrange),
-                        modifier = Modifier
-                            .widthIn(min = 600.dp)
+                        modifier = (if (wordWrap) Modifier.fillMaxWidth() else Modifier.widthIn(min = 600.dp))
                             .focusRequester(editorFocusRequester)
                             .onFocusChanged { focusState ->
                                 if (focusState.isFocused) {
@@ -400,10 +416,17 @@ fun MobileIdeScreen(
                                 }
                             },
                         visualTransformation = {
-                            TransformedText(
-                                PythonSyntaxHighlighter.highlight(it.text),
-                                OffsetMapping.Identity
-                            )
+                            if (syntaxHighlighting) {
+                                TransformedText(
+                                    PythonSyntaxHighlighter.highlight(it.text),
+                                    OffsetMapping.Identity
+                                )
+                            } else {
+                                TransformedText(
+                                    AnnotatedString(it.text),
+                                    OffsetMapping.Identity
+                                )
+                            }
                         }
                     )
                 }
@@ -1043,7 +1066,7 @@ private fun renderIdeMarkdownText(raw: String): AnnotatedString {
                 val startOffset = builder.length
                 builder.append(lines.substring(i + 1, end))
                 builder.addStyle(
-                    SpanStyle(fontFamily = FontFamily.Monospace, color = PySoftAmber, background = PyCardElevated),
+                    SpanStyle(fontFamily = FontFamily.Monospace, color = PyAccentText, background = PyBackgroundSecondary),
                     startOffset,
                     builder.length
                 )
