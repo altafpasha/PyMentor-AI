@@ -139,6 +139,93 @@ static std::string buildStructuredResponse(const std::string& prompt) {
         return "Compare your current code with the task instructions and check what your `print()` statement outputs. Run tests after each small change to verify!";
     }
 
+    // 0b. IDE Action routing: EXPLAIN, HINT, DEBUG, TEACH, REVIEW, QUIZ with selection awareness
+    auto extractBlock = [&](const std::string& header) -> std::string {
+        size_t pos = prompt.find(header);
+        if (pos == std::string::npos) return "";
+        size_t codeStart = prompt.find("```python\n", pos);
+        if (codeStart == std::string::npos) return "";
+        codeStart += 10;
+        size_t codeEnd = prompt.find("\n```", codeStart);
+        if (codeEnd == std::string::npos) return "";
+        return prompt.substr(codeStart, codeEnd - codeStart);
+    };
+
+    std::string selectedSnippet = extractBlock("Selected Code (PRIMARY FOCUS):");
+    std::string activeSnippet = extractBlock("Active File Snippet:");
+    std::string targetCode = selectedSnippet.empty() ? activeSnippet : selectedSnippet;
+    std::string targetLabel = selectedSnippet.empty() ? "current file" : "selected code";
+
+    if (lower.find("[action: explain]") != std::string::npos) {
+        if (targetCode.empty()) {
+            return "**What is happening**\nYour editor is currently empty.\n\nAdd a few lines of Python or highlight a block, then tap **EXPLAIN** again.";
+        }
+        return "**What is happening**\nHere is how your " + targetLabel + " works:\n\n"
+               "• **Structure:** Python executes top to bottom, entering indented blocks after `:`.\n"
+               "• **Focus:** `" + targetCode.substr(0, std::min<size_t>(targetCode.find('\n'), 60)) + "`\n\n"
+               "**Why it works**\nEach statement runs in sequence, binding variables or defining reusable functions before calling them.";
+    }
+
+    if (lower.find("[action: hint") != std::string::npos) {
+        if (lower.find("level 3") != std::string::npos) {
+            return "**Hint (3/3)**\nFocus on your " + targetLabel + " structure:\n\n"
+                   "• Verify inputs, loop/if colons (`:`), and 4-space indentation.\n"
+                   "• Trace the variable values one line at a time before running.";
+        }
+        if (lower.find("level 2") != std::string::npos) {
+            return "**Hint (2/3)**\nLook closely at your " + targetLabel + ": check how data enters the block and what value is returned or printed.";
+        }
+        return "**Hint (1/3)**\nStart by checking what your " + targetLabel + " is supposed to produce, then trace the first line that transforms the input.";
+    }
+
+    if (lower.find("[action: debug]") != std::string::npos) {
+        bool hasExecOutput = lower.find("[execution output available]") != std::string::npos;
+        if (hasExecOutput) {
+            if (lower.find("nameerror") != std::string::npos) {
+                return "1. **What is happening:** Runtime `NameError` in your " + targetLabel + ".\n"
+                       "2. **Why it happens:** A variable or function name is used before assignment or misspelled.\n"
+                       "3. **How to fix it:** Check spelling and ensure the variable is defined above the failing line.";
+            }
+            if (lower.find("syntaxerror") != std::string::npos || lower.find("indentationerror") != std::string::npos) {
+                return "1. **What is happening:** Syntax or indentation error reported in terminal output.\n"
+                       "2. **Why it happens:** A missing `:`, unclosed quote/bracket, or uneven indentation.\n"
+                       "3. **How to fix it:** Check the line number in the error output and align indentation with `TAB`.";
+            }
+            return "1. **What is happening:** Execution output was captured for your " + targetLabel + ".\n"
+                   "2. **Why it happens:** Review the printed output against what you expected.\n"
+                   "3. **How to fix it:** Adjust the condition or expression in the highlighted block and run again.";
+        }
+        return "**Static Code Analysis** *(not executed yet)*\n\n"
+               "1. **What is happening:** Reviewing your " + targetLabel + " statically (no runtime output provided).\n"
+               "2. **What to check:** Look for missing `:`, mismatched quotes/brackets, or undefined names.\n"
+               "3. **Next step:** Tap **RUN** to capture actual runtime output for deeper debugging.";
+    }
+
+    if (lower.find("[action: teach]") != std::string::npos) {
+        return "**Concept in your " + targetLabel + "**\n\n"
+               "• **Idea:** Clean Python separates definition (`def`, loops, conditions) from execution.\n"
+               "• **Example:**\n"
+               "```python\n"
+               "def square(n: int) -> int:\n"
+               "    return n * n\n"
+               "```\n"
+               "**Try it:** Modify one value or add a parameter in your " + targetLabel + " and predict the output.";
+    }
+
+    if (lower.find("[action: review]") != std::string::npos) {
+        return "**Code Review (" + targetLabel + ")**\n\n"
+               "• **Correctness:** Check edge cases (empty inputs or zero values) before assuming valid output.\n"
+               "• **Readability:** Use clear `snake_case` names and consistent 4-space indentation.\n"
+               "• **Best Practice:** Keep functions small and single-purpose.";
+    }
+
+    if (lower.find("[action: quiz]") != std::string::npos) {
+        if (lower.find("[quiz active]") != std::string::npos && lower.find("user\n") != std::string::npos) {
+            return "**Quiz Feedback**\n\nGood thinking! In Python, blocks after `:` require consistent indentation (4 spaces) so the interpreter knows which lines belong inside the block.\n\n**Next Question:** What does `return` do inside a function compared to `print()`?";
+        }
+        return "**Quick Quiz (1/1)**\n\nLooking at your " + targetLabel + ", what happens in Python if you call a variable before assigning a value to it?\n\nReply below with your answer!";
+    }
+
     // 1. Casual greeting / social message: NEVER emit code, lessons, or exercises
     if (lower.find("do not include any code blocks") != std::string::npos) {
         return "Hey! Ready to learn some Python? You can ask me a question, share code to explain or debug, or we can work through a challenge together.";

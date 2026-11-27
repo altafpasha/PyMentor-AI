@@ -1,5 +1,7 @@
 package com.pymentor.ai.feature.tutor
 
+import com.pymentor.ai.prompts.AiAction
+import com.pymentor.ai.prompts.AiTutorContext
 import com.pymentor.ai.prompts.PromptTemplates
 import com.pymentor.ai.prompts.TutorMode
 import com.pymentor.ai.runtime.AiInferenceEngine
@@ -26,6 +28,9 @@ data class ChatMessage(
 
 data class TutorChatState(
     val currentMode: TutorMode = TutorMode.LEARN,
+    val currentAction: AiAction = AiAction.CHAT,
+    val isQuizActive: Boolean = false,
+    val lastSelectionHash: Int? = null,
     val messages: List<ChatMessage> = emptyList(),
     val draftInput: String = "",
     val isGenerating: Boolean = false,
@@ -71,6 +76,89 @@ class TutorOrchestrator(
 
     fun resetHintLevel() {
         _uiState.value = _uiState.value.copy(hintLevel = 1)
+    }
+
+    fun exitQuiz() {
+        _uiState.value = _uiState.value.copy(isQuizActive = false)
+    }
+
+    fun runIdeAction(
+        action: AiAction,
+        userText: String,
+        context: AiTutorContext
+    ) {
+        val trimmed = userText.trim()
+        if (trimmed.isEmpty() || _uiState.value.isGenerating) return
+
+        if (inferenceEngine.state.value != EngineState.Ready) {
+            _uiState.value = _uiState.value.copy(
+                currentAction = action,
+                error = "No local AI model loaded. Download or load a compatible model from Models to chat offline."
+            )
+            return
+        }
+
+        val selectionHash = (context.selectedCode.orEmpty() + "|" + context.fileName).hashCode()
+        val nextHintLevel = if (action == AiAction.HINT &&
+            _uiState.value.currentAction == AiAction.HINT &&
+            _uiState.value.lastSelectionHash == selectionHash
+        ) {
+            (_uiState.value.hintLevel + 1).coerceAtMost(3)
+        } else {
+            1
+        }
+        val nextQuizActive = when (action) {
+            AiAction.QUIZ -> true
+            AiAction.CHAT -> _uiState.value.isQuizActive
+            else -> false
+        }
+        val mappedMode = when (action) {
+            AiAction.EXPLAIN -> TutorMode.EXPLAIN
+            AiAction.HINT -> TutorMode.HINT
+            AiAction.DEBUG -> TutorMode.DEBUG
+            AiAction.TEACH -> TutorMode.LEARN
+            AiAction.REVIEW -> TutorMode.REVIEW
+            AiAction.QUIZ -> TutorMode.QUIZ
+            AiAction.CHAT -> _uiState.value.currentMode
+        }
+
+        val priorHistory = _uiState.value.messages
+            .filter { it.content.isNotBlank() }
+            .map { it.sender to it.content }
+
+        val enrichedContext = context.copy(
+            currentAction = action,
+            conversationHistory = priorHistory
+        )
+
+        val userMsg = ChatMessage(sender = "user", content = trimmed)
+        val assistantMsgId = UUID.randomUUID().toString()
+        val initialAssistantMsg = ChatMessage(
+            id = assistantMsgId,
+            sender = "assistant",
+            content = "",
+            isStreaming = true
+        )
+
+        _uiState.value = _uiState.value.copy(
+            currentMode = mappedMode,
+            currentAction = action,
+            isQuizActive = nextQuizActive,
+            lastSelectionHash = selectionHash,
+            hintLevel = nextHintLevel,
+            messages = _uiState.value.messages + userMsg + initialAssistantMsg,
+            draftInput = "",
+            isGenerating = true,
+            error = null
+        )
+
+        val prompt = PromptTemplates.buildActionPrompt(
+            context = enrichedContext,
+            userMessage = trimmed,
+            hintLevel = nextHintLevel,
+            isQuizActive = nextQuizActive
+        )
+        executePromptStream(prompt, userMsg, assistantMsgId)
     }
 
     fun sendMessage(
@@ -124,7 +212,14 @@ class TutorOrchestrator(
             selectedCode = selectedCode,
             errorOutput = errorOutput
         )
+        executePromptStream(prompt, userMsg, assistantMsgId)
+    }
 
+    private fun executePromptStream(
+        prompt: String,
+        userMsg: ChatMessage,
+        assistantMsgId: String
+    ) {
         currentStreamJob = scope.launch(ioDispatcher) {
             onPersistMessage(userMsg)
             val builder = StringBuilder()

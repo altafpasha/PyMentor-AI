@@ -53,6 +53,8 @@ import com.pymentor.ai.modelmanager.DefaultModelDownloadManager
 import com.pymentor.ai.modelmanager.DownloadProgress
 import com.pymentor.ai.modelmanager.DownloadStatus
 import com.pymentor.ai.modelmanager.RecommendationEngine
+import com.pymentor.ai.prompts.AiAction
+import com.pymentor.ai.prompts.AiTutorContext
 import com.pymentor.ai.prompts.TutorMode
 import com.pymentor.ai.python.AndroidPythonExecutor
 import com.pymentor.ai.runtime.DefaultAiInferenceEngine
@@ -621,6 +623,22 @@ fun MainAppScaffold() {
                                     errorOutput = if (ideState.exitCode != null && ideState.exitCode != 0) ideState.terminalOutput else ""
                                 )
                             },
+                            onRunAiAction = { action, prompt ->
+                                val hasErrorOutput = ideState.exitCode != null && ideState.exitCode != 0
+                                val ctx = AiTutorContext(
+                                    selectedCode = ideState.selectedText.takeIf { it.isNotBlank() },
+                                    fullCode = ideState.activeFile?.content ?: "",
+                                    fileName = ideState.activeFile?.name ?: "main.py",
+                                    cursorLine = ideState.cursorLineNumber,
+                                    language = "Python",
+                                    terminalOutput = ideState.terminalOutput.takeIf { it.isNotBlank() },
+                                    compilerErrors = if (hasErrorOutput) ideState.terminalOutput else null,
+                                    currentAction = action
+                                )
+                                tutorOrchestrator.runIdeAction(action, prompt, ctx)
+                            },
+                            onStopAiGeneration = { tutorOrchestrator.stopGeneration() },
+                            onExitQuiz = { tutorOrchestrator.exitQuiz() },
                             onOpenFiles = { navigateTo(Screen.Projects.route) }
                         )
                     }

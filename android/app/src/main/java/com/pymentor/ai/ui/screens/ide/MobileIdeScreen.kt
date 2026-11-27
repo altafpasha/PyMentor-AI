@@ -11,6 +11,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
@@ -28,8 +30,11 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
@@ -39,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import com.pymentor.ai.feature.ide.IdeUiState
 import com.pymentor.ai.feature.ide.PythonSyntaxHighlighter
 import com.pymentor.ai.feature.tutor.TutorChatState
+import com.pymentor.ai.prompts.AiAction
 import com.pymentor.ai.prompts.TutorMode
 import com.pymentor.ai.ui.components.*
 import com.pymentor.ai.ui.theme.*
@@ -78,6 +84,9 @@ fun MobileIdeScreen(
     onRejectAiDiff: () -> Unit,
     onProposeAiDiff: (String, String, String) -> Unit = { _, _, _ -> },
     onAskAiMentor: (TutorMode, String) -> Unit = { _, _ -> },
+    onRunAiAction: ((AiAction, String) -> Unit)? = null,
+    onStopAiGeneration: () -> Unit = {},
+    onExitQuiz: () -> Unit = {},
     onOpenFiles: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -504,7 +513,24 @@ fun MobileIdeScreen(
                             hasErrors = state.terminalOutput.contains("Error") || (state.exitCode != null && state.exitCode != 0),
                             isModelReady = isModelReady,
                             tutorState = tutorState,
-                            onQuickAction = onAskAiMentor,
+                            onRunAction = { action, prompt ->
+                                if (onRunAiAction != null) {
+                                    onRunAiAction(action, prompt)
+                                } else {
+                                    val fallbackMode = when (action) {
+                                        AiAction.EXPLAIN -> TutorMode.EXPLAIN
+                                        AiAction.HINT -> TutorMode.HINT
+                                        AiAction.DEBUG -> TutorMode.DEBUG
+                                        AiAction.TEACH -> TutorMode.LEARN
+                                        AiAction.REVIEW -> TutorMode.REVIEW
+                                        AiAction.QUIZ -> TutorMode.QUIZ
+                                        AiAction.CHAT -> TutorMode.LEARN
+                                    }
+                                    onAskAiMentor(fallbackMode, prompt)
+                                }
+                            },
+                            onStopGeneration = onStopAiGeneration,
+                            onExitQuiz = onExitQuiz,
                             onCopyCode = { code -> clipboard.setText(AnnotatedString(code)) },
                             onInsertAtCursor = { code ->
                                 onInsertShortcut(code)
@@ -623,7 +649,9 @@ private fun InlineIdeAiMentorPanel(
     hasErrors: Boolean,
     isModelReady: Boolean,
     tutorState: TutorChatState,
-    onQuickAction: (TutorMode, String) -> Unit,
+    onRunAction: (AiAction, String) -> Unit,
+    onStopGeneration: () -> Unit,
+    onExitQuiz: () -> Unit,
     onCopyCode: (String) -> Unit,
     onInsertAtCursor: (String) -> Unit,
     onPreviewDiff: (String) -> Unit,
@@ -631,43 +659,100 @@ private fun InlineIdeAiMentorPanel(
     modifier: Modifier = Modifier
 ) {
     var customPrompt by remember { mutableStateOf("") }
+    var lastRequestedAction by remember { mutableStateOf<Pair<AiAction, String>?>(null) }
+
+    val triggerAction: (AiAction, String) -> Unit = { action, prompt ->
+        if (!tutorState.isGenerating) {
+            lastRequestedAction = action to prompt
+            onRunAction(action, prompt)
+        }
+    }
 
     Column(
         modifier = modifier.padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
-        // Compact Status Strip
+        // Compact Status Strip with Selection Awareness & Loading/Stop
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "AI MENTOR · ${tutorState.currentMode.title.uppercase()} · $fileName:$cursorLine",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                color = PyTextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.weight(1f)
-            )
+            ) {
+                Text(
+                    text = if (selectedCode.isNotBlank()) {
+                        "SEL ${selectedCode.lines().size}L · ${tutorState.currentAction.label.uppercase()}"
+                    } else {
+                        "$fileName:$cursorLine · ${tutorState.currentAction.label.uppercase()}"
+                    },
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    fontWeight = if (selectedCode.isNotBlank()) FontWeight.Bold else FontWeight.Normal,
+                    color = if (selectedCode.isNotBlank()) PySignalOrange else PyTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (tutorState.isQuizActive) {
+                    Text(
+                        text = "EXIT QUIZ",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PySoftAmber,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(PyCardElevated)
+                            .clickable { onExitQuiz() }
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    )
+                }
+            }
             Spacer(modifier = Modifier.width(6.dp))
-            PyBadge(
-                text = if (isModelReady) "READY" else "UNLOADED",
-                color = if (isModelReady) PyStatusSuccess else PyTextMuted
-            )
+            if (tutorState.isGenerating) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(12.dp),
+                        strokeWidth = 1.8.dp,
+                        color = PySignalOrange
+                    )
+                    Text(
+                        text = "STOP",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PyStatusError,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(PyStatusError.copy(alpha = 0.16f))
+                            .clickable { onStopGeneration() }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            } else {
+                PyBadge(
+                    text = if (isModelReady) "READY" else "UNLOADED",
+                    color = if (isModelReady) PyStatusSuccess else PyTextMuted
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(4.dp))
 
-        // Scrollable LazyRow Quick Action Chips (never overflows horizontally)
+        // Scrollable LazyRow Quick Action Chips (disabled during generation to prevent duplicates)
         val quickActions = remember {
             listOf(
-                Triple("Explain", TutorMode.EXPLAIN, "Explain what this code does line by line."),
-                Triple("Hint", TutorMode.HINT, "Give me a hint without showing the full answer."),
-                Triple("Debug", TutorMode.DEBUG, "Help me diagnose any bug or error in my code."),
-                Triple("Teach", TutorMode.LEARN, "Teach the main Python concept used here."),
-                Triple("Review", TutorMode.REVIEW, "Review my code for readability and improvements."),
-                Triple("Quiz", TutorMode.QUIZ, "Ask me a short question about my code.")
+                Triple("Explain", AiAction.EXPLAIN, "Explain what this code does."),
+                Triple("Hint", AiAction.HINT, "Give me the next helpful hint."),
+                Triple("Debug", AiAction.DEBUG, "Analyze and debug any issues in this code."),
+                Triple("Teach", AiAction.TEACH, "Teach the Python concept used in this code."),
+                Triple("Review", AiAction.REVIEW, "Review this code for bugs and improvements."),
+                Triple("Quiz", AiAction.QUIZ, "Quiz me on this code one question at a time.")
             )
         }
 
@@ -675,18 +760,19 @@ private fun InlineIdeAiMentorPanel(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            items(quickActions) { (label, mode, prompt) ->
-                val highlight = hasErrors && mode == TutorMode.DEBUG
+            items(quickActions) { (label, action, prompt) ->
+                val isSelectedAction = tutorState.currentAction == action && tutorState.isGenerating
+                val highlight = isSelectedAction || (hasErrors && action == AiAction.DEBUG)
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(PyCardElevated)
+                        .background(if (isSelectedAction) PySignalOrange.copy(alpha = 0.16f) else PyCardElevated)
                         .border(
                             1.dp,
                             if (highlight) PySignalOrange else PySurfaceBorder,
                             RoundedCornerShape(6.dp)
                         )
-                        .clickable { onQuickAction(mode, prompt) }
+                        .clickable(enabled = !tutorState.isGenerating) { triggerAction(action, prompt) }
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
@@ -694,7 +780,11 @@ private fun InlineIdeAiMentorPanel(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
-                        color = if (highlight) PySignalOrange else PyTextPrimary
+                        color = when {
+                            tutorState.isGenerating && !isSelectedAction -> PyTextMuted
+                            highlight -> PySignalOrange
+                            else -> PyTextPrimary
+                        }
                     )
                 }
             }
@@ -702,7 +792,7 @@ private fun InlineIdeAiMentorPanel(
 
         Spacer(modifier = Modifier.height(4.dp))
 
-        // Compact AI Response / Unloaded Notice
+        // Compact AI Response / Unloaded Notice with Markdown Rendering
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -726,59 +816,49 @@ private fun InlineIdeAiMentorPanel(
                     )
                 }
                 err != null -> {
-                    Text(text = err, style = PyTypography.labelSmall, color = PyStatusError)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(text = err, style = PyTypography.labelSmall, color = PyStatusError)
+                        val retryTarget = lastRequestedAction
+                        if (retryTarget != null) {
+                            Text(
+                                text = "RETRY",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PySignalOrange,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(PyCardElevated)
+                                    .clickable { triggerAction(retryTarget.first, retryTarget.second) }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
                 }
                 lastAssistant == null -> {
                     Text(
-                        text = if (selectedCode.isNotBlank()) "Selected ${selectedCode.length} chars. Tap an action above to learn or debug."
+                        text = if (selectedCode.isNotBlank()) "Highlighted ${selectedCode.length} chars. Tap an action above to analyze your selection."
                         else "Tap a quick action above or ask below about $fileName (line $cursorLine).",
                         style = PyTypography.bodyMedium,
                         color = PyTextSecondary
                     )
                 }
                 else -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val clean = lastAssistant.content.replace(Regex("<think>[\\s\\S]*?</think>"), "").trim()
+                    if (clean.isEmpty() && tutorState.isGenerating) {
                         Text(
-                            text = lastAssistant.content.replace(Regex("<think>[\\s\\S]*?</think>"), "").trim(),
-                            style = PyTypography.bodyMedium,
-                            color = PyTextPrimary
+                            text = "Thinking...",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = PySignalOrange
                         )
-                        val codeMatch = Regex("```(?:python)?\\n([\\s\\S]*?)```").find(lastAssistant.content)
-                        if (codeMatch != null) {
-                            val snippet = codeMatch.groupValues[1].trim()
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    text = "COPY",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = PyTextSecondary,
-                                    modifier = Modifier
-                                        .clickable { onCopyCode(snippet) }
-                                        .padding(vertical = 2.dp, horizontal = 4.dp)
-                                )
-                                Text(
-                                    text = "INSERT",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = PySignalOrange,
-                                    modifier = Modifier
-                                        .clickable { onInsertAtCursor(snippet) }
-                                        .padding(vertical = 2.dp, horizontal = 4.dp)
-                                )
-                                Text(
-                                    text = "PREVIEW",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = PySoftAmber,
-                                    modifier = Modifier
-                                        .clickable { onPreviewDiff(snippet) }
-                                        .padding(vertical = 2.dp, horizontal = 4.dp)
-                                )
-                            }
-                        }
+                    } else {
+                        IdeMarkdownResponse(
+                            markdown = clean,
+                            onCopyCode = onCopyCode,
+                            onInsertAtCursor = onInsertAtCursor,
+                            onPreviewDiff = onPreviewDiff
+                        )
                     }
                 }
             }
@@ -800,7 +880,7 @@ private fun InlineIdeAiMentorPanel(
                 Box(modifier = Modifier.weight(1f)) {
                     if (customPrompt.isEmpty()) {
                         Text(
-                            text = "Ask AI Mentor about $fileName...",
+                            text = if (tutorState.isQuizActive) "Type your quiz answer..." else "Ask AI Mentor about ${if (selectedCode.isNotBlank()) "selection" else fileName}...",
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp,
                             color = PyTextMuted
@@ -812,6 +892,16 @@ private fun InlineIdeAiMentorPanel(
                         singleLine = true,
                         textStyle = PyCodeStyle.copy(fontSize = 12.sp, color = PyTextPrimary),
                         cursorBrush = SolidColor(PySignalOrange),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(
+                            onSend = {
+                                val trimmed = customPrompt.trim()
+                                if (trimmed.isNotEmpty() && !tutorState.isGenerating) {
+                                    customPrompt = ""
+                                    triggerAction(AiAction.CHAT, trimmed)
+                                }
+                            }
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .onFocusChanged { onInputFocusChanged(it.isFocused) }
@@ -820,21 +910,177 @@ private fun InlineIdeAiMentorPanel(
                 IconButton(
                     onClick = {
                         val trimmed = customPrompt.trim()
-                        if (trimmed.isNotEmpty()) {
-                            onQuickAction(TutorMode.LEARN, trimmed)
+                        if (trimmed.isNotEmpty() && !tutorState.isGenerating) {
                             customPrompt = ""
+                            triggerAction(AiAction.CHAT, trimmed)
                         }
                     },
+                    enabled = !tutorState.isGenerating && customPrompt.isNotBlank(),
                     modifier = Modifier.size(26.dp)
                 ) {
                     Icon(
                         Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Send to AI Mentor",
-                        tint = if (customPrompt.isNotBlank()) PySignalOrange else PyTextMuted,
+                        tint = if (customPrompt.isNotBlank() && !tutorState.isGenerating) PySignalOrange else PyTextMuted,
                         modifier = Modifier.size(15.dp)
                     )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun IdeMarkdownResponse(
+    markdown: String,
+    onCopyCode: (String) -> Unit,
+    onInsertAtCursor: (String) -> Unit,
+    onPreviewDiff: (String) -> Unit
+) {
+    val codeRegex = remember { Regex("```(?:python)?\\s*\\n([\\s\\S]*?)```") }
+    val segments = remember(markdown) {
+        val list = mutableListOf<Pair<Boolean, String>>()
+        var last = 0
+        codeRegex.findAll(markdown).forEach { m ->
+            if (m.range.first > last) {
+                list.add(false to markdown.substring(last, m.range.first))
+            }
+            list.add(true to m.groupValues[1].trimEnd())
+            last = m.range.last + 1
+        }
+        if (last < markdown.length) {
+            list.add(false to markdown.substring(last))
+        }
+        list
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        segments.forEach { (isCode, chunk) ->
+            if (isCode && chunk.isNotBlank()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(PyBackgroundSecondary)
+                        .border(1.dp, PySurfaceBorder, RoundedCornerShape(7.dp))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            text = PythonSyntaxHighlighter.highlight(chunk),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(PyCardElevated)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "COPY",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PyTextSecondary,
+                            modifier = Modifier.clickable { onCopyCode(chunk) }
+                        )
+                        Text(
+                            text = "INSERT",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PySignalOrange,
+                            modifier = Modifier.clickable { onInsertAtCursor(chunk) }
+                        )
+                        Text(
+                            text = "PREVIEW",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PySoftAmber,
+                            modifier = Modifier.clickable { onPreviewDiff(chunk) }
+                        )
+                    }
+                }
+            } else if (chunk.isNotBlank()) {
+                Text(
+                    text = renderIdeMarkdownText(chunk.trim()),
+                    style = PyTypography.bodyMedium.copy(lineHeight = 18.sp),
+                    color = PyTextPrimary
+                )
+            }
+        }
+    }
+}
+
+private fun renderIdeMarkdownText(raw: String): AnnotatedString {
+    val lines = raw.lines().map { line ->
+        val trimmed = line.trimStart()
+        when {
+            trimmed.startsWith("### ") -> "**${trimmed.removePrefix("### ")}**"
+            trimmed.startsWith("## ") -> "**${trimmed.removePrefix("## ")}**"
+            trimmed.startsWith("# ") -> "**${trimmed.removePrefix("# ")}**"
+            trimmed.startsWith("- ") -> "• ${trimmed.removePrefix("- ")}"
+            trimmed.startsWith("* ") -> "• ${trimmed.removePrefix("* ")}"
+            else -> line
+        }
+    }.joinToString("\n")
+
+    val builder = AnnotatedString.Builder()
+    var i = 0
+    while (i < lines.length) {
+        if (lines[i] == '`') {
+            val end = lines.indexOf('`', i + 1)
+            if (end != -1) {
+                val startOffset = builder.length
+                builder.append(lines.substring(i + 1, end))
+                builder.addStyle(
+                    SpanStyle(fontFamily = FontFamily.Monospace, color = PySoftAmber, background = PyCardElevated),
+                    startOffset,
+                    builder.length
+                )
+                i = end + 1
+                continue
+            }
+        }
+        if (i + 1 < lines.length && lines[i] == '*' && lines[i + 1] == '*') {
+            val end = lines.indexOf("**", i + 2)
+            if (end != -1) {
+                val startOffset = builder.length
+                builder.append(lines.substring(i + 2, end))
+                builder.addStyle(
+                    SpanStyle(fontWeight = FontWeight.Bold, color = PyTextPrimary),
+                    startOffset,
+                    builder.length
+                )
+                i = end + 2
+                continue
+            }
+        }
+        if (lines[i] == '*') {
+            val end = lines.indexOf('*', i + 1)
+            if (end != -1 && end > i + 1) {
+                val startOffset = builder.length
+                builder.append(lines.substring(i + 1, end))
+                builder.addStyle(
+                    SpanStyle(fontStyle = FontStyle.Italic, color = PyTextSecondary),
+                    startOffset,
+                    builder.length
+                )
+                i = end + 1
+                continue
+            }
+        }
+        builder.append(lines[i])
+        i++
+    }
+    return builder.toAnnotatedString()
 }

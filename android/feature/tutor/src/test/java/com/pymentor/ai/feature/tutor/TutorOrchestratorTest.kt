@@ -1,5 +1,7 @@
 package com.pymentor.ai.feature.tutor
 
+import com.pymentor.ai.prompts.AiAction
+import com.pymentor.ai.prompts.AiTutorContext
 import com.pymentor.ai.prompts.TutorMode
 import com.pymentor.ai.runtime.AiInferenceEngine
 import com.pymentor.ai.runtime.EngineConfig
@@ -120,5 +122,75 @@ class TutorOrchestratorTest {
 
         assertTrue(orchestrator.uiState.value.messages.isEmpty())
         assertEquals(1, orchestrator.uiState.value.hintLevel)
+    }
+
+    @Test
+    fun `runIdeAction routes EXPLAIN, HINT, DEBUG, TEACH, REVIEW, QUIZ with selection awareness`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        val engine = FakeInferenceEngine()
+        val orchestrator = TutorOrchestrator(engine, scope, dispatcher)
+
+        // 1. EXPLAIN with selection includes Selected Code (PRIMARY FOCUS)
+        val selContext = AiTutorContext(
+            selectedCode = "for i in range(3):\n    print(i)",
+            fullCode = "x = 1\nfor i in range(3):\n    print(i)",
+            fileName = "main.py",
+            cursorLine = 2,
+            terminalOutput = null,
+            compilerErrors = null,
+            currentAction = AiAction.EXPLAIN
+        )
+        orchestrator.runIdeAction(AiAction.EXPLAIN, "Explain this code", selContext)
+        scope.advanceUntilIdle()
+        assertTrue(engine.lastPrompt!!.contains("[ACTION: EXPLAIN]"))
+        assertTrue(engine.lastPrompt!!.contains("Selected Code (PRIMARY FOCUS):"))
+
+        // 2. DEBUG without execution output uses static analysis
+        orchestrator.runIdeAction(AiAction.DEBUG, "Debug", selContext.copy(selectedCode = null, currentAction = AiAction.DEBUG))
+        scope.advanceUntilIdle()
+        assertTrue(engine.lastPrompt!!.contains("[ACTION: DEBUG]"))
+        assertTrue(engine.lastPrompt!!.contains("[NO EXECUTION OUTPUT]"))
+
+        // 3. DEBUG with error output includes actual error
+        orchestrator.runIdeAction(
+            AiAction.DEBUG,
+            "Debug",
+            selContext.copy(terminalOutput = "NameError: name 'y' is not defined", compilerErrors = "NameError: name 'y' is not defined")
+        )
+        scope.advanceUntilIdle()
+        assertTrue(engine.lastPrompt!!.contains("[EXECUTION OUTPUT AVAILABLE]"))
+        assertTrue(engine.lastPrompt!!.contains("NameError: name 'y' is not defined"))
+
+        // 4. Progressive HINT increments for same selection and resets when selection changes
+        orchestrator.runIdeAction(AiAction.HINT, "Hint", selContext)
+        scope.advanceUntilIdle()
+        assertEquals(1, orchestrator.uiState.value.hintLevel)
+        orchestrator.runIdeAction(AiAction.HINT, "Hint", selContext)
+        scope.advanceUntilIdle()
+        assertEquals(2, orchestrator.uiState.value.hintLevel)
+        orchestrator.runIdeAction(AiAction.HINT, "Hint", selContext.copy(selectedCode = "x = 1"))
+        scope.advanceUntilIdle()
+        assertEquals(1, orchestrator.uiState.value.hintLevel)
+
+        // 5. TEACH and REVIEW distinct prompts
+        orchestrator.runIdeAction(AiAction.TEACH, "Teach", selContext)
+        scope.advanceUntilIdle()
+        assertTrue(engine.lastPrompt!!.contains("[ACTION: TEACH]"))
+
+        orchestrator.runIdeAction(AiAction.REVIEW, "Review", selContext)
+        scope.advanceUntilIdle()
+        assertTrue(engine.lastPrompt!!.contains("[ACTION: REVIEW]"))
+
+        // 6. QUIZ activates quiz state, preserves it for CHAT answer, and exits cleanly
+        orchestrator.runIdeAction(AiAction.QUIZ, "Quiz me", selContext)
+        scope.advanceUntilIdle()
+        assertTrue(orchestrator.uiState.value.isQuizActive)
+        orchestrator.runIdeAction(AiAction.CHAT, "My answer", selContext)
+        scope.advanceUntilIdle()
+        assertTrue(orchestrator.uiState.value.isQuizActive)
+        assertTrue(engine.lastPrompt!!.contains("[QUIZ ACTIVE]"))
+        orchestrator.exitQuiz()
+        assertEquals(false, orchestrator.uiState.value.isQuizActive)
     }
 }

@@ -15,6 +15,29 @@ enum class TutorMode(val title: String, val badge: String, val promptDescription
     ASK("Ask", "Assistant", "General offline Python assistant.")
 }
 
+@Serializable
+enum class AiAction(val label: String) {
+    EXPLAIN("Explain"),
+    HINT("Hint"),
+    DEBUG("Debug"),
+    TEACH("Teach"),
+    REVIEW("Review"),
+    QUIZ("Quiz"),
+    CHAT("Chat")
+}
+
+data class AiTutorContext(
+    val selectedCode: String? = null,
+    val fullCode: String = "",
+    val fileName: String = "main.py",
+    val cursorLine: Int? = 1,
+    val language: String = "Python",
+    val terminalOutput: String? = null,
+    val compilerErrors: String? = null,
+    val currentAction: AiAction = AiAction.CHAT,
+    val conversationHistory: List<Pair<String, String>> = emptyList()
+)
+
 enum class ConversationIntent {
     GREETING,
     GENERAL_QUESTION,
@@ -292,6 +315,109 @@ $actualOutput
 ${if (feedbackMessage.isNotBlank()) "FEEDBACK: $feedbackMessage" else ""}$hintsBlock
 <|im_start|>user
 $userAsk<|im_end|>
+<|im_start|>assistant
+"""
+    }
+
+    fun buildActionPrompt(
+        context: AiTutorContext,
+        userMessage: String,
+        hintLevel: Int = 1,
+        isQuizActive: Boolean = false
+    ): String {
+        val action = context.currentAction
+        val hasSelection = !context.selectedCode.isNullOrBlank()
+        val hasExecutionOutput = !context.terminalOutput.isNullOrBlank() || !context.compilerErrors.isNullOrBlank()
+
+        val actionInstruction = when (action) {
+            AiAction.EXPLAIN -> """[ACTION: EXPLAIN]
+You are a Python tutor. Explain the provided ${if (hasSelection) "selected code" else "code"} in simple language.
+Focus on what it does, how it works, and why. Use beginner-friendly examples only when helpful.
+${if (hasSelection) "Focus primarily on the Selected Code." else "Explain the active file or code around line ${context.cursorLine ?: 1}."}"""
+
+            AiAction.HINT -> """[ACTION: HINT (Level $hintLevel of 3)]
+You are a programming mentor. Help the student solve the problem themselves.
+Provide only the next useful hint. Do not immediately give the complete solution unless the student explicitly requests it.
+${when (hintLevel) {
+    1 -> "Give a conceptual hint pointing to what to investigate."
+    2 -> "Give a more specific hint about the Python construct or logic."
+    else -> "Give a strong structural hint without writing the full solution."
+}}"""
+
+            AiAction.DEBUG -> """[ACTION: DEBUG]
+You are an experienced Python debugging mentor. Analyze the provided code and actual errors/output.
+Identify the root cause, explain why it happens, and provide the smallest correction.
+Don't invent runtime errors or claim code was executed unless execution results were provided.
+${if (hasExecutionOutput) "[EXECUTION OUTPUT AVAILABLE] Use the actual terminal/error output below." else "[NO EXECUTION OUTPUT] Perform static code analysis only and clearly note that the code has not been executed yet."}"""
+
+            AiAction.TEACH -> """[ACTION: TEACH]
+You are a patient Python tutor. Teach the concept used in the ${if (hasSelection) "selected code" else "current code"}.
+Explain the concept, why it works, provide a simple example, and finish with one short practice question."""
+
+            AiAction.REVIEW -> """[ACTION: REVIEW]
+Review the provided Python code. Prioritize actual bugs, correctness, readability, performance, and maintainability.
+Clearly distinguish errors from optional improvements. Avoid nitpicking correct beginner code."""
+
+            AiAction.QUIZ -> """[ACTION: QUIZ]
+Create an interactive quiz based on the ${if (hasSelection) "selected code" else "current code/topic"}.
+Ask one question at a time. Wait for the student's response before revealing the answer. Maintain quiz context across turns.
+${if (isQuizActive) "[QUIZ ACTIVE] Evaluate the student's answer if they responded, explain why it is right or wrong, and ask the next question." else ""}"""
+
+            AiAction.CHAT -> {
+                if (isQuizActive) {
+                    """[ACTION: QUIZ] [QUIZ ACTIVE]
+Evaluate the student's quiz answer, explain why it is right or wrong, and optionally ask the next question."""
+                } else {
+                    return buildPrompt(
+                        mode = TutorMode.LEARN,
+                        userMessage = userMessage,
+                        contextCode = context.fullCode,
+                        hintLevel = hintLevel,
+                        chatHistory = context.conversationHistory,
+                        fileName = context.fileName,
+                        cursorLine = context.cursorLine ?: 1,
+                        selectedCode = context.selectedCode.orEmpty(),
+                        errorOutput = context.compilerErrors.orEmpty()
+                    )
+                }
+            }
+        }
+
+        val historyBlock = if (context.conversationHistory.isNotEmpty()) {
+            buildString {
+                append("\n--- Recent Conversation ---\n")
+                context.conversationHistory.takeLast(4).forEach { (role, text) ->
+                    val clean = text.replace(Regex("<think>[\\s\\S]*?</think>"), "").trim()
+                    if (clean.isNotEmpty()) append("$role: ${clean.take(280)}\n")
+                }
+            }
+        } else ""
+
+        val contextBlock = buildString {
+            append("\n--- IDE Context ---\n")
+            append("File: ${context.fileName} | Language: ${context.language} | Cursor Line: ${context.cursorLine ?: 1}\n")
+            if (hasSelection) {
+                append("Selected Code (PRIMARY FOCUS):\n```python\n${context.selectedCode}\n```\n")
+            }
+            if (context.fullCode.isNotBlank()) {
+                val snippet = context.fullCode.lines().take(40).joinToString("\n")
+                append("Active File Snippet:\n```python\n$snippet\n```\n")
+            }
+            if (!context.compilerErrors.isNullOrBlank()) {
+                append("Compiler/Runtime Errors:\n${context.compilerErrors.take(500)}\n")
+            }
+            if (!context.terminalOutput.isNullOrBlank() && action == AiAction.DEBUG) {
+                append("Terminal Output:\n${context.terminalOutput.take(500)}\n")
+            }
+        }
+
+        return """<|im_start|>system
+$SYSTEM_BASE
+
+$actionInstruction<|im_end|>
+$historyBlock$contextBlock
+<|im_start|>user
+$userMessage<|im_end|>
 <|im_start|>assistant
 """
     }
