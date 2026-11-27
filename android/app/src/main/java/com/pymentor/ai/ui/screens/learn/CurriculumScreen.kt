@@ -1,5 +1,6 @@
 package com.pymentor.ai.ui.screens.learn
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -56,6 +57,14 @@ fun CurriculumScreen(
     val allLessons = remember(levels) { levels.flatMap { it.lessons } }
     var activeLevel by remember { mutableStateOf<CurriculumLevel?>(null) }
     var activeLesson by remember { mutableStateOf<Lesson?>(null) }
+
+    BackHandler(enabled = activeLesson != null || activeLevel != null) {
+        if (activeLesson != null) {
+            activeLesson = null
+        } else {
+            activeLevel = null
+        }
+    }
 
     val selectedLesson = activeLesson
     val parentLevel = activeLevel ?: levels.firstOrNull { lvl ->
