@@ -441,6 +441,12 @@ private fun InteractiveLessonFlow(
     var showMistakes by remember(lesson.id) { mutableStateOf(false) }
     var selectedQuizOption by remember(lesson.id) { mutableStateOf<Int?>(null) }
 
+    LaunchedEffect(step, lesson.id) {
+        if (step == LessonStep.COMPLETE && !isCompleted) {
+            onCompleteLesson()
+        }
+    }
+
     BackHandler(enabled = true) { onBack() }
 
     Column(

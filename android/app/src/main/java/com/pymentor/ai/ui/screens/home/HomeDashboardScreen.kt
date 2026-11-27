@@ -360,7 +360,11 @@ private fun LearningProgressCard(
             )
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+        PyProgressBar(
+            progress = if (state.totalLessons > 0) state.lessonsCompleted.toFloat() / state.totalLessons.toFloat() else 0f
+        )
+        Spacer(modifier = Modifier.height(10.dp))
         ProgressDots(
             totalSteps = state.totalModules.coerceAtLeast(1),
             completedSteps = state.modulesCompleted.coerceIn(0, state.totalModules.coerceAtLeast(1))
