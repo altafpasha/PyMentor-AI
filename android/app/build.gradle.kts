@@ -30,7 +30,15 @@ android {
     chaquopy {
         defaultConfig {
             version = "3.12"
-            buildPython("/opt/homebrew/bin/python3.12")
+            val macPython = file("/opt/homebrew/bin/python3.12")
+            val envPython = System.getenv("CHAQUOPY_BUILD_PYTHON")
+            buildPython(
+                when {
+                    !envPython.isNullOrBlank() -> envPython
+                    macPython.exists() -> macPython.absolutePath
+                    else -> "python3.12"
+                }
+            )
         }
     }
 
