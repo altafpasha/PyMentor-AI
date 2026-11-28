@@ -130,10 +130,12 @@ class TutorOrchestrator(
         if (trimmed.isEmpty() || _uiState.value.isGenerating) return
 
         if (inferenceEngine.state.value != EngineState.Ready) {
+            val errMsg = "No local AI model loaded. Download or load a compatible model from Models to chat offline."
             _uiState.value = _uiState.value.copy(
                 currentAction = action,
-                error = "No local AI model loaded. Download or load a compatible model from Models to chat offline."
+                error = errMsg
             )
+            voiceStreamListener?.onError(errMsg)
             return
         }
 

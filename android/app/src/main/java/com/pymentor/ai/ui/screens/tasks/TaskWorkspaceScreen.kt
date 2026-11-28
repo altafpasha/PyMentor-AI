@@ -82,6 +82,8 @@ fun TaskWorkspaceScreen(
     onHideHint: () -> Unit = {},
     onEditorFocused: () -> Unit = {},
     onOpenModels: () -> Unit = {},
+    activeLessonLabel: String? = null,
+    onOpenActiveLesson: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isPassed = evaluationResult?.isPassed == true
@@ -136,6 +138,42 @@ fun TaskWorkspaceScreen(
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            if (!activeLessonLabel.isNullOrBlank() && !isImeVisible) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(PyCardBackground)
+                        .border(1.dp, PySurfaceBorderSubtle, RoundedCornerShape(6.dp))
+                        .then(
+                            if (onOpenActiveLesson != null) Modifier.clickable { onOpenActiveLesson() }
+                            else Modifier
+                        )
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "LESSON: $activeLessonLabel",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PyAccentText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (onOpenActiveLesson != null) {
+                        Text(
+                            text = "VIEW",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PyTextSecondary
+                        )
+                    }
+                }
+            }
             // Task Progression Strip (shows completed, unlocked, and locked tasks)
             if (progressionItems.isNotEmpty() && !isImeVisible) {
                 Row(

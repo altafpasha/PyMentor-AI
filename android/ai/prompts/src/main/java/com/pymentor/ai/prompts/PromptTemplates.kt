@@ -299,7 +299,8 @@ $userMessage<|im_end|>
         actualOutput: String,
         feedbackMessage: String = "",
         previousHints: List<String> = emptyList(),
-        followUpQuestion: String? = null
+        followUpQuestion: String? = null,
+        lessonContext: String? = null
     ): String {
         val resultLabel = when (testPassed) {
             true -> "PASSED"
@@ -308,6 +309,9 @@ $userMessage<|im_end|>
         }
         val hintsBlock = if (previousHints.isNotEmpty()) {
             "\nPREVIOUS HINTS:\n" + previousHints.joinToString("\n") { "- $it" }
+        } else ""
+        val lessonBlock = if (!lessonContext.isNullOrBlank()) {
+            "\nACTIVE LESSON CONTEXT:\n$lessonContext"
         } else ""
         val userAsk = followUpQuestion?.takeIf { it.isNotBlank() }
             ?: "Help me understand what to check next for this task without giving away the complete solution."
@@ -322,7 +326,7 @@ Prioritize:
 2. Identifying the student's mistake or next conceptual step.
 3. Giving a helpful hint without revealing the complete solution.
 4. Never silently modify the student's code.<|im_end|>
---- TASK CONTEXT ---
+--- TASK CONTEXT ---$lessonBlock
 TASK: $taskTitle ($taskDifficulty · $taskTopic)
 INSTRUCTION: $taskInstructions
 USER CODE:

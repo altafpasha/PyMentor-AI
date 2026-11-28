@@ -10,7 +10,8 @@ enum class VoiceState {
     THINKING,
     SPEAKING,
     INTERRUPTED,
-    ERROR
+    ERROR,
+    SESSION_ENDED
 }
 
 enum class SpokenLengthMode(val label: String, val maxSentences: Int) {

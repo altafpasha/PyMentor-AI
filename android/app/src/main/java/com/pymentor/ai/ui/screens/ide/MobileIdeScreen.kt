@@ -92,6 +92,8 @@ fun MobileIdeScreen(
     onStopAiGeneration: () -> Unit = {},
     onExitQuiz: () -> Unit = {},
     onOpenFiles: (() -> Unit)? = null,
+    activeLessonLabel: String? = null,
+    onOpenActiveLesson: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var activePanel by remember { mutableStateOf(IdeWorkspacePanel.NONE) }
@@ -127,6 +129,41 @@ fun MobileIdeScreen(
             .background(PyBackground)
     ) {
         // Compact Editor-First Top Toolbar
+        if (!activeLessonLabel.isNullOrBlank() && !isImeVisible) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(PyBackgroundSecondary)
+                    .border(1.dp, PySurfaceBorderSubtle)
+                    .then(
+                        if (onOpenActiveLesson != null) Modifier.clickable { onOpenActiveLesson() }
+                        else Modifier
+                    )
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "LESSON: $activeLessonLabel",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = PyAccentText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (onOpenActiveLesson != null) {
+                    Text(
+                        text = "OPEN LESSON",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PyTextSecondary
+                    )
+                }
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()

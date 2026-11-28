@@ -53,6 +53,10 @@ fun CurriculumScreen(
     recommendedLesson: Pair<Lesson, String>? = null,
     showExamples: Boolean = true,
     onSelectLevel: (Int) -> Unit = {},
+    selectedLevelId: Int? = null,
+    selectedLessonId: String? = null,
+    onSelectLevelId: ((Int?) -> Unit)? = null,
+    onSelectLessonId: ((String?) -> Unit)? = null,
     onOpenLesson: (Lesson) -> Unit = {},
     onStepChanged: (Lesson, Int) -> Unit = { _, _ -> },
     onQuizAnswered: (CurriculumLevel, Boolean) -> Unit = { _, _ -> },
@@ -62,16 +66,28 @@ fun CurriculumScreen(
     modifier: Modifier = Modifier
 ) {
     val allLessons = remember(levels) { levels.flatMap { it.lessons } }
-    var activeLevel by remember { mutableStateOf<CurriculumLevel?>(null) }
-    var activeLesson by remember { mutableStateOf<Lesson?>(null) }
+    var localLevelId by remember { mutableStateOf<Int?>(null) }
+    var localLessonId by remember { mutableStateOf<String?>(null) }
+    val effectiveLevelId = if (onSelectLevelId != null) selectedLevelId else localLevelId
+    val effectiveLessonId = if (onSelectLessonId != null) selectedLessonId else localLessonId
+    val setActiveLevel: (CurriculumLevel?) -> Unit = { lvl ->
+        val id = lvl?.level
+        if (onSelectLevelId != null) onSelectLevelId(id) else localLevelId = id
+    }
+    val setActiveLesson: (Lesson?) -> Unit = { lesson ->
+        val id = lesson?.id
+        if (onSelectLessonId != null) onSelectLessonId(id) else localLessonId = id
+    }
+    val activeLevel = levels.firstOrNull { it.level == effectiveLevelId }
+    val activeLesson = allLessons.firstOrNull { it.id == effectiveLessonId }
     var activeInitialStep by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(requestedLessonId, requestedStepIndex) {
         if (requestedLessonId != null) {
             val target = allLessons.firstOrNull { it.id == requestedLessonId }
             if (target != null) {
-                activeLesson = target
-                activeLevel = levels.firstOrNull { lvl -> lvl.lessons.any { it.id == target.id } }
+                setActiveLesson(target)
+                setActiveLevel(levels.firstOrNull { lvl -> lvl.lessons.any { it.id == target.id } })
                 activeInitialStep = requestedStepIndex.coerceIn(0, LessonStep.values().lastIndex)
                 onOpenLesson(target)
             }
@@ -99,15 +115,13 @@ fun CurriculumScreen(
             isCompleted = selectedLesson.id in completedLessonIds,
             nextLesson = nextLesson,
             showExamples = showExamples,
-            onBack = { activeLesson = null },
+            onBack = { setActiveLesson(null) },
             onStepChanged = { stepIdx -> onStepChanged(selectedLesson, stepIdx) },
             onQuizAnswered = { isCorrect -> onQuizAnswered(parentLevel, isCorrect) },
             onTryCodeInIde = { onTryCodeInIde(selectedLesson, parentLevel) },
             onOpenModuleTask = {
                 val task = parentLevel.tasks.firstOrNull()
                 if (task != null) {
-                    activeLesson = null
-                    activeLevel = null
                     onTryTask?.invoke(task)
                 }
             },
@@ -116,10 +130,10 @@ fun CurriculumScreen(
                 if (nextLesson != null) {
                     onOpenLesson(nextLesson)
                     activeInitialStep = 0
-                    activeLesson = nextLesson
-                    activeLevel = levels.firstOrNull { lvl -> lvl.lessons.any { it.id == nextLesson.id } }
+                    setActiveLesson(nextLesson)
+                    setActiveLevel(levels.firstOrNull { lvl -> lvl.lessons.any { it.id == nextLesson.id } })
                 } else {
-                    activeLesson = null
+                    setActiveLesson(null)
                 }
             }
         )
@@ -132,13 +146,12 @@ fun CurriculumScreen(
             level = selectedLevel,
             completedLessonIds = completedLessonIds,
             completedTaskIds = completedTaskIds,
-            onBack = { activeLevel = null },
+            onBack = { setActiveLevel(null) },
             onSelectLesson = { lesson ->
                 onOpenLesson(lesson)
-                activeLesson = lesson
+                setActiveLesson(lesson)
             },
             onTryTask = { task ->
-                activeLevel = null
                 onTryTask?.invoke(task)
             }
         )
@@ -235,7 +248,7 @@ fun CurriculumScreen(
                         text = if (hasStarted) "Continue Learning" else "Start Learning",
                         onClick = {
                             onOpenLesson(resumeLesson)
-                            activeLesson = resumeLesson
+                            setActiveLesson(resumeLesson)
                         },
                         icon = Icons.Default.PlayArrow,
                         modifier = Modifier.fillMaxWidth()
@@ -254,7 +267,7 @@ fun CurriculumScreen(
                     statusDotColor = PySoftAmber,
                     onClick = {
                         onOpenLesson(recLesson)
-                        activeLesson = recLesson
+                        setActiveLesson(recLesson)
                     }
                 ) {
                     Text(
@@ -298,7 +311,7 @@ fun CurriculumScreen(
                 statusDotColor = if (isCompleted) PyStatusSuccess else tierColor,
                 onClick = {
                     onSelectLevel(level.level)
-                    activeLevel = level
+                    setActiveLevel(level)
                 }
             ) {
                 Row(

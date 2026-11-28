@@ -2,13 +2,18 @@ package com.pymentor.ai.voice.pipeline
 
 object SpeechSanitizer {
 
-    private val fencedCodeRegex = Regex("```[\\s\\S]*?```")
+    private val fencedCodeRegex = Regex("```[a-zA-Z0-9_-]*\\n?[\\s\\S]*?```")
+    private val unclosedFenceRegex = Regex("```[a-zA-Z0-9_-]*\\n?[\\s\\S]*$")
     private val inlineCodeRegex = Regex("`([^`]+)`")
     private val markdownLinkRegex = Regex("\\[([^\\]]+)]\\([^)]+\\)")
+    private val urlRegex = Regex("https?://\\S+")
     private val markdownHeadingRegex = Regex("(?m)^#{1,6}\\s*")
     private val markdownQuoteRegex = Regex("(?m)^>\\s?")
-    private val markdownBulletRegex = Regex("(?m)^\\s*[-*+]\\s+")
-    private val markdownBoldItalicRegex = Regex("(\\*\\*|__|\\*|_|~~)")
+    private val markdownTableSeparatorRegex = Regex("(?m)^\\s*\\|?(?:\\s*:?-{3,}:?\\s*\\|)+\\s*:?-{0,}:?\\s*\\|?\\s*$")
+    private val markdownTablePipeRegex = Regex("\\s*\\|\\s*")
+    private val markdownBulletRegex = Regex("(?m)^\\s*[-*+]\\s+(.+)$")
+    private val markdownNumberedRegex = Regex("(?m)^\\s*(\\d+)\\.\\s+(.+)$")
+    private val markdownBoldItalicRegex = Regex("(\\*\\*\\*|\\*\\*|__|\\*|_|~~)")
     private val funcCallRegex = Regex("\\b([a-zA-Z_][a-zA-Z0-9_]*)\\(\\)")
     private val multiSpaceRegex = Regex("\\s+")
 
@@ -19,16 +24,52 @@ object SpeechSanitizer {
     fun sanitizeForSpeech(rawText: String, maxSentences: Int? = null): String {
         if (rawText.isBlank()) return ""
 
-        val withoutFencedCode = fencedCodeRegex.replace(rawText, " ")
-        var text = withoutFencedCode
-        if (text.isBlank()) {
+        val hadFencedCode = fencedCodeRegex.containsMatchIn(rawText) || unclosedFenceRegex.containsMatchIn(rawText)
+        var codePlaceholderInserted = false
+        fun handleCodeBlock(blockBody: String): String {
+            val cleanedBody = blockBody
+                .removePrefix("```")
+                .removeSuffix("```")
+                .trim()
+            val lineCount = cleanedBody.lines().count { it.isNotBlank() }
+            return if (lineCount >= 2 || cleanedBody.length >= 40) {
+                if (!codePlaceholderInserted) {
+                    codePlaceholderInserted = true
+                    " I've included the code on your screen. Let me explain what it does. "
+                } else {
+                    " "
+                }
+            } else {
+                " "
+            }
+        }
+
+        var text = fencedCodeRegex.replace(rawText) { match -> handleCodeBlock(match.value) }
+        text = unclosedFenceRegex.replace(text) { match -> handleCodeBlock(match.value) }
+
+        val proseOnlyCheck = text
+            .replace("I've included the code on your screen. Let me explain what it does.", "")
+            .trim()
+        if (hadFencedCode && proseOnlyCheck.isBlank()) {
             return "I have placed the code example in your chat panel."
         }
 
         text = markdownLinkRegex.replace(text, "$1")
-        text = markdownHeadingRegex.replace(text, "")
+        text = urlRegex.replace(text, "the link on your screen")
+        text = markdownTableSeparatorRegex.replace(text, " ")
+        text = markdownTablePipeRegex.replace(text, ", ")
+        text = markdownHeadingRegex.replace(text) { "" }
         text = markdownQuoteRegex.replace(text, "")
-        text = markdownBulletRegex.replace(text, "")
+        text = markdownBulletRegex.replace(text) { match ->
+            val item = match.groupValues[1].trim()
+            if (item.endsWith(".") || item.endsWith("!") || item.endsWith("?")) "$item " else "$item. "
+        }
+        text = markdownNumberedRegex.replace(text) { match ->
+            val num = match.groupValues[1]
+            val item = match.groupValues[2].trim()
+            val body = if (item.endsWith(".") || item.endsWith("!") || item.endsWith("?")) item else "$item."
+            "$num, $body "
+        }
         text = inlineCodeRegex.replace(text) { match ->
             normalizeCodeToken(match.groupValues[1])
         }
@@ -42,6 +83,9 @@ object SpeechSanitizer {
             .replace(">=", " greater than or equal to ")
             .replace("<=", " less than or equal to ")
             .replace("->", " to ")
+            .replace("###", "")
+            .replace("##", "")
+            .replace("---", " ")
             .replace("\n", " ")
         text = multiSpaceRegex.replace(text, " ").trim()
 

@@ -289,7 +289,8 @@ fun MainAppScaffold() {
     var requestedStepIndex by remember { mutableIntStateOf(0) }
     var activeLesson by remember { mutableStateOf<Lesson?>(null) }
     var activeModule by remember { mutableStateOf<CurriculumLevel?>(null) }
-    var returnToLearnOnBack by remember { mutableStateOf(false) }
+    var learnSelectedLevelId by remember { mutableStateOf<Int?>(null) }
+    var learnSelectedLessonId by remember { mutableStateOf<String?>(null) }
     var streakDays by remember { mutableIntStateOf(1) }
     var taskCode by remember { mutableStateOf(activeTask.starterCode) }
     var taskResult by remember { mutableStateOf<TaskEvaluationResult?>(null) }
@@ -979,10 +980,32 @@ fun MainAppScaffold() {
 
     val navigateTo: (String) -> Unit = { route ->
         if (currentRoute != route) {
-            navController.navigate(route) {
-                popUpTo(Screen.Home.route) { saveState = true }
-                launchSingleTop = true
-                restoreState = true
+            if (route == Screen.Home.route) {
+                val popped = navController.popBackStack(Screen.Home.route, inclusive = false)
+                if (!popped) {
+                    navController.navigate(Screen.Home.route) {
+                        popUpTo(navController.graph.startDestinationId) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                }
+            } else {
+                if (route == Screen.Tasks.route) {
+                    val lessonIdToSync = activeLesson?.id ?: currentLessonId
+                    if (!LessonSyncHelper.isTaskRelatedToLesson(activeTask, lessonIdToSync, curriculumLevels, allTasks)) {
+                        LessonSyncHelper.pickTargetTaskForLesson(
+                            lessonId = lessonIdToSync,
+                            completedTaskIds = completedTaskIds,
+                            levels = curriculumLevels,
+                            allTasks = allTasks,
+                            isTaskUnlocked = { task ->
+                                TaskProgressionManager.isTaskUnlocked(task.id, allTasks, completedTaskIds)
+                            }
+                        )?.let { switchToTask(it) }
+                    }
+                }
+                navController.navigate(route) {
+                    launchSingleTop = true
+                }
             }
         }
     }
@@ -1289,6 +1312,10 @@ fun MainAppScaffold() {
                             streakDays = streakDays,
                             recommendedLesson = recommended,
                             showExamples = prefs.showExamples,
+                            selectedLevelId = learnSelectedLevelId,
+                            selectedLessonId = learnSelectedLessonId,
+                            onSelectLevelId = { learnSelectedLevelId = it },
+                            onSelectLessonId = { learnSelectedLessonId = it },
                             onOpenLesson = { lesson ->
                                 currentLessonId = lesson.id
                                 activeLesson = lesson
@@ -1358,10 +1385,9 @@ fun MainAppScaffold() {
                                 currentLessonId = lesson.id
                                 activeLesson = lesson
                                 activeModule = level
-                                returnToLearnOnBack = true
                                 scope.launch(Dispatchers.IO) { prefsStore.setCurrentLessonId(lesson.id) }
                                 if (lesson.codeExample.isNotBlank()) {
-                                    ideViewModel.updateCode("# Lesson: ${lesson.title}\n${lesson.codeExample}\n")
+                                    ideViewModel.updateCode(LessonSyncHelper.buildIdeStarterForLesson(lesson))
                                 }
                                 navigateTo(Screen.IDE.route)
                             },
@@ -1444,18 +1470,30 @@ fun MainAppScaffold() {
                             },
                             tutorState = taskTutorState,
                             onRequestHint = {
-                                taskTutorViewModel.askAiTutor(
-                                    task = activeTask,
-                                    userCode = taskCode,
-                                    evaluationResult = taskResult
-                                )
-                            },
-                            onAskAnotherQuestion = { question ->
+                                val curLesson = activeLesson ?: OfflineCurriculum.allLessons.firstOrNull { it.id == currentLessonId }
+                                val curMod = activeModule ?: curriculumLevels.firstOrNull { lvl -> lvl.lessons.any { it.id == currentLessonId } }
+                                val lessonCtx = curLesson?.let {
+                                    "Lesson ${it.id}: ${it.title} (${curMod?.title ?: "Module"})\n${it.content.take(350)}"
+                                }
                                 taskTutorViewModel.askAiTutor(
                                     task = activeTask,
                                     userCode = taskCode,
                                     evaluationResult = taskResult,
-                                    followUpQuestion = question
+                                    lessonContext = lessonCtx
+                                )
+                            },
+                            onAskAnotherQuestion = { question ->
+                                val curLesson = activeLesson ?: OfflineCurriculum.allLessons.firstOrNull { it.id == currentLessonId }
+                                val curMod = activeModule ?: curriculumLevels.firstOrNull { lvl -> lvl.lessons.any { it.id == currentLessonId } }
+                                val lessonCtx = curLesson?.let {
+                                    "Lesson ${it.id}: ${it.title} (${curMod?.title ?: "Module"})\n${it.content.take(350)}"
+                                }
+                                taskTutorViewModel.askAiTutor(
+                                    task = activeTask,
+                                    userCode = taskCode,
+                                    evaluationResult = taskResult,
+                                    followUpQuestion = question,
+                                    lessonContext = lessonCtx
                                 )
                             },
                             onToggleTutorCollapse = { taskTutorViewModel.toggleCollapse() },
@@ -1472,14 +1510,17 @@ fun MainAppScaffold() {
                             onToggleHintCollapse = { taskTutorViewModel.toggleHintCollapse() },
                             onHideHint = { taskTutorViewModel.hideHint() },
                             onEditorFocused = { taskTutorViewModel.enterEditorFocusMode() },
-                            onOpenModels = { navigateTo(Screen.Models.route) }
+                            onOpenModels = { navigateTo(Screen.Models.route) },
+                            activeLessonLabel = (activeLesson ?: OfflineCurriculum.allLessons.firstOrNull { it.id == currentLessonId })?.let { "${it.id} · ${it.title}" },
+                            onOpenActiveLesson = {
+                                val targetId = activeLesson?.id ?: currentLessonId
+                                requestedLessonId = targetId
+                                requestedStepIndex = if (targetId == currentLessonId) currentLessonStep else 0
+                                navigateTo(Screen.Learn.route)
+                            }
                         )
                     }
                     composable(Screen.IDE.route) {
-                        BackHandler(enabled = returnToLearnOnBack) {
-                            returnToLearnOnBack = false
-                            navigateTo(Screen.Learn.route)
-                        }
                         MobileIdeScreen(
                             state = ideState,
                             tutorState = tutorState,
@@ -1512,44 +1553,21 @@ fun MainAppScaffold() {
                             onProposeAiDiff = { orig, prop, exp -> ideViewModel.proposeAiDiff(orig, prop, exp) },
                             onAskAiMentor = { mode, prompt ->
                                 tutorOrchestrator.setMode(mode)
-                                tutorOrchestrator.sendMessage(
-                                    userText = prompt,
-                                    contextCode = ideState.activeFile?.content ?: "",
-                                    fileName = ideState.activeFile?.name ?: "main.py",
-                                    cursorLine = ideState.cursorLineNumber,
-                                    selectedCode = ideState.selectedText,
-                                    errorOutput = if (ideState.exitCode != null && ideState.exitCode != 0) ideState.terminalOutput else ""
-                                )
+                                tutorOrchestrator.sendContextualMessage(prompt, buildJarvisContext(AiAction.CHAT))
                             },
                             onRunAiAction = { action, prompt ->
-                                val hasErrorOutput = ideState.exitCode != null && ideState.exitCode != 0
-                                val lesson = activeLesson
-                                val mod = activeModule
-                                val ctx = AiTutorContext(
-                                    lessonId = lesson?.id,
-                                    lessonTitle = lesson?.title,
-                                    moduleTitle = mod?.title,
-                                    lessonDescription = mod?.description,
-                                    theoryContent = lesson?.content,
-                                    lessonExample = lesson?.codeExample,
-                                    expectedOutput = lesson?.expectedOutput,
-                                    currentExercise = lesson?.practicePrompt?.takeIf { it.isNotBlank() } ?: activeTask.instructions,
-                                    selectedCode = ideState.selectedText.takeIf { it.isNotBlank() },
-                                    fullCode = ideState.activeFile?.content ?: "",
-                                    fileName = ideState.activeFile?.name ?: "main.py",
-                                    cursorLine = ideState.cursorLineNumber,
-                                    language = "Python",
-                                    terminalOutput = ideState.terminalOutput.takeIf { it.isNotBlank() },
-                                    compilerErrors = if (hasErrorOutput) ideState.terminalOutput else null,
-                                    currentAction = action,
-                                    completedLessons = completedLessonIds.toList(),
-                                    userLevel = mod?.difficultyTier
-                                )
-                                tutorOrchestrator.runIdeAction(action, prompt, ctx)
+                                tutorOrchestrator.runIdeAction(action, prompt, buildJarvisContext(action))
                             },
                             onStopAiGeneration = { tutorOrchestrator.stopGeneration() },
                             onExitQuiz = { tutorOrchestrator.exitQuiz() },
-                            onOpenFiles = { navigateTo(Screen.Projects.route) }
+                            onOpenFiles = { navigateTo(Screen.Projects.route) },
+                            activeLessonLabel = (activeLesson ?: OfflineCurriculum.allLessons.firstOrNull { it.id == currentLessonId })?.let { "${it.id} · ${it.title}" },
+                            onOpenActiveLesson = {
+                                val targetId = activeLesson?.id ?: currentLessonId
+                                requestedLessonId = targetId
+                                requestedStepIndex = if (targetId == currentLessonId) currentLessonStep else 0
+                                navigateTo(Screen.Learn.route)
+                            }
                         )
                     }
                     composable(Screen.AI.route) {
@@ -1711,12 +1729,16 @@ fun MainAppScaffold() {
                             activeLessonTitle = curLesson?.title,
                             activeModelName = activeModelName,
                             isOffline = !isOffline,
+                            autoSpeakEnabled = prefs.voiceEnabled,
+                            continuousModeEnabled = prefs.continuousVoiceMode,
+                            speechSpeed = prefs.speechSpeed,
+                            onEnterSession = { voiceSessionManager.resetSessionIfEnded() },
                             onBack = {
-                                voiceSessionManager.stopAll()
+                                voiceSessionManager.endSession()
                                 navController.popBackStack()
                             },
                             onSwitchToTextMode = {
-                                voiceSessionManager.stopAll()
+                                voiceSessionManager.endSession()
                                 navigateTo(Screen.AI.route)
                             },
                             onStartListening = {
@@ -1736,7 +1758,27 @@ fun MainAppScaffold() {
                             },
                             onTogglePauseSpeaking = { voiceSessionManager.togglePauseSpeaking() },
                             onStopAll = { voiceSessionManager.stopAll() },
+                            onEndSession = { voiceSessionManager.endSession() },
                             onToggleMute = { voiceSessionManager.toggleMute() },
+                            onToggleAutoSpeak = {
+                                scope.launch {
+                                    prefsStore.updateSettings { it.copy(voiceEnabled = !it.voiceEnabled) }
+                                }
+                            },
+                            onToggleContinuousMode = {
+                                scope.launch {
+                                    prefsStore.updateSettings { it.copy(continuousVoiceMode = !it.continuousVoiceMode) }
+                                }
+                            },
+                            onCycleSpeechSpeed = {
+                                val speeds = listOf(0.85f, 1.0f, 1.25f, 1.5f)
+                                val idx = speeds.indexOfFirst { kotlin.math.abs(it - prefs.speechSpeed) < 0.05f }
+                                val nextSpeed = speeds[(idx + 1) % speeds.size]
+                                scope.launch {
+                                    prefsStore.updateSettings { it.copy(speechSpeed = nextSpeed) }
+                                }
+                            },
+                            onReplayLast = { voiceSessionManager.replayLastResponse() },
                             onClearHistory = { tutorOrchestrator.clearChat() },
                             onQuickAction = { action, prompt ->
                                 val maxSentences = when (prefs.spokenAnswerLength) {

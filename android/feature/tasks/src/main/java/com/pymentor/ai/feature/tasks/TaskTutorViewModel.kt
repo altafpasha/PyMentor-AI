@@ -86,7 +86,8 @@ class TaskTutorViewModel(
         userCode: String,
         evaluationResult: TaskEvaluationResult?,
         followUpQuestion: String? = null,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        lessonContext: String? = null
     ) {
         logger("ASK AI TUTOR clicked for task=${task.id}, followUp=${!followUpQuestion.isNullOrBlank()}")
 
@@ -169,7 +170,8 @@ class TaskTutorViewModel(
             actualOutput = evaluationResult?.actualOutput ?: "",
             feedbackMessage = evaluationResult?.feedbackMessage ?: "",
             previousHints = task.hints.take(current.hintStep),
-            followUpQuestion = followUpQuestion
+            followUpQuestion = followUpQuestion,
+            lessonContext = lessonContext
         )
         logger("Task context constructed (promptChars=${prompt.length})")
 

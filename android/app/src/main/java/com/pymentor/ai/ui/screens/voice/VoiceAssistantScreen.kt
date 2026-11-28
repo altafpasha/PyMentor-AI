@@ -1,6 +1,11 @@
 package com.pymentor.ai.ui.screens.voice
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -35,9 +41,11 @@ import com.pymentor.ai.feature.tutor.ChatMessage
 import com.pymentor.ai.prompts.AiAction
 import com.pymentor.ai.ui.components.PyBadge
 import com.pymentor.ai.ui.components.PyButton
+import com.pymentor.ai.ui.components.PyMarkdownText
 import com.pymentor.ai.ui.theme.*
 import com.pymentor.ai.voice.api.VoiceState
 import com.pymentor.ai.voice.pipeline.VoiceSessionUiState
+import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -63,6 +71,10 @@ fun VoiceAssistantScreen(
     activeLessonTitle: String?,
     activeModelName: String?,
     isOffline: Boolean,
+    autoSpeakEnabled: Boolean = true,
+    continuousModeEnabled: Boolean = false,
+    speechSpeed: Float = 1.0f,
+    onEnterSession: () -> Unit = {},
     onBack: () -> Unit,
     onSwitchToTextMode: () -> Unit,
     onStartListening: () -> Unit,
@@ -70,33 +82,59 @@ fun VoiceAssistantScreen(
     onInterruptAndListen: () -> Unit,
     onTogglePauseSpeaking: () -> Unit,
     onStopAll: () -> Unit,
+    onEndSession: () -> Unit = onStopAll,
     onToggleMute: () -> Unit,
+    onToggleAutoSpeak: () -> Unit = {},
+    onToggleContinuousMode: () -> Unit = {},
+    onCycleSpeechSpeed: () -> Unit = {},
+    onReplayLast: () -> Unit = {},
     onClearHistory: () -> Unit,
     onQuickAction: (AiAction, String) -> Unit,
     onOpenVoiceModels: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BackHandler(enabled = true) { onBack() }
+    LaunchedEffect(Unit) {
+        onEnterSession()
+    }
+
+    BackHandler(enabled = true) {
+        onEndSession()
+        onBack()
+    }
 
     val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
     var showMetrics by remember { mutableStateOf(false) }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
+    val visibleMessages = remember(messages) { messages.takeLast(30) }
+    val isNearBottom by remember {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            if (total == 0) true
+            else {
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible >= total - 2
+            }
+        }
+    }
+
+    LaunchedEffect(visibleMessages.size, visibleMessages.lastOrNull()?.content?.length) {
+        if (visibleMessages.isNotEmpty() && isNearBottom) {
+            listState.animateScrollToItem(visibleMessages.lastIndex)
         }
     }
 
     val stateLabel = when (voiceUiState.voiceState) {
-        VoiceState.IDLE -> "Talk to your AI mentor"
+        VoiceState.IDLE -> "Tap mic to talk to Jarvis"
         VoiceState.INITIALIZING -> "Initializing voice engines..."
         VoiceState.LISTENING -> "Listening..."
-        VoiceState.PROCESSING -> "Understanding your question..."
-        VoiceState.THINKING -> "Your AI mentor is thinking..."
-        VoiceState.SPEAKING -> if (voiceUiState.isPausedSpeaking) "Paused" else "JARVIS is speaking..."
+        VoiceState.PROCESSING -> "Transcribing your voice..."
+        VoiceState.THINKING -> "Jarvis is thinking..."
+        VoiceState.SPEAKING -> if (voiceUiState.isPausedSpeaking) "Speech paused" else "Jarvis is speaking..."
         VoiceState.INTERRUPTED -> "Interrupted — listening..."
         VoiceState.ERROR -> "Voice attention needed"
+        VoiceState.SESSION_ENDED -> "Voice session ended"
     }
 
     val activeAmplitude = when (voiceUiState.voiceState) {
@@ -104,6 +142,11 @@ fun VoiceAssistantScreen(
         VoiceState.SPEAKING -> if (voiceUiState.isPausedSpeaking) 0f else voiceUiState.speakerAmplitude
         else -> 0f
     }
+
+    val canReplay = (voiceUiState.spokenResponse.isNotBlank() ||
+        visibleMessages.any { it.sender != "user" && it.content.isNotBlank() }) &&
+        voiceUiState.voiceState != VoiceState.LISTENING &&
+        voiceUiState.voiceState != VoiceState.THINKING
 
     Column(
         modifier = modifier
@@ -116,10 +159,16 @@ fun VoiceAssistantScreen(
                 .fillMaxWidth()
                 .background(PyBackgroundSecondary)
                 .border(1.dp, PySurfaceBorderSubtle)
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
+            IconButton(
+                onClick = {
+                    onEndSession()
+                    onBack()
+                },
+                modifier = Modifier.size(40.dp)
+            ) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = PyTextPrimary)
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -141,11 +190,11 @@ fun VoiceAssistantScreen(
             }
             if (isOffline) {
                 PyBadge(text = "OFFLINE", color = PyStatusWarning)
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(4.dp))
             }
             IconButton(
                 onClick = { showMetrics = !showMetrics },
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(36.dp)
             ) {
                 Icon(
                     Icons.Default.Speed,
@@ -155,8 +204,11 @@ fun VoiceAssistantScreen(
                 )
             }
             IconButton(
-                onClick = onSwitchToTextMode,
-                modifier = Modifier.size(40.dp)
+                onClick = {
+                    onEndSession()
+                    onSwitchToTextMode()
+                },
+                modifier = Modifier.size(36.dp)
             ) {
                 Icon(
                     Icons.Default.ChatBubbleOutline,
@@ -167,7 +219,7 @@ fun VoiceAssistantScreen(
             }
             IconButton(
                 onClick = onClearHistory,
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(36.dp)
             ) {
                 Icon(
                     Icons.Default.DeleteOutline,
@@ -197,15 +249,15 @@ fun VoiceAssistantScreen(
             }
         }
 
-        // Central Visualizer & State
+        // Compact Central Visualizer & State
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
-                modifier = Modifier.size(148.dp),
+                modifier = Modifier.size(104.dp),
                 contentAlignment = Alignment.Center
             ) {
                 JarvisAmplitudeVisualizer(
@@ -217,14 +269,14 @@ fun VoiceAssistantScreen(
                 IconButton(
                     onClick = {
                         when (voiceUiState.voiceState) {
-                            VoiceState.IDLE, VoiceState.ERROR -> onStartListening()
+                            VoiceState.IDLE, VoiceState.ERROR, VoiceState.SESSION_ENDED -> onStartListening()
                             VoiceState.LISTENING -> onStopListening()
-                            VoiceState.SPEAKING, VoiceState.THINKING -> onInterruptAndListen()
+                            VoiceState.SPEAKING, VoiceState.THINKING, VoiceState.PROCESSING -> onInterruptAndListen()
                             else -> onStopAll()
                         }
                     },
                     modifier = Modifier
-                        .size(72.dp)
+                        .size(58.dp)
                         .clip(CircleShape)
                         .background(
                             when (voiceUiState.voiceState) {
@@ -243,18 +295,19 @@ fun VoiceAssistantScreen(
                     Icon(
                         imageVector = when (voiceUiState.voiceState) {
                             VoiceState.LISTENING -> Icons.Default.Stop
-                            VoiceState.SPEAKING, VoiceState.THINKING -> Icons.Default.Mic
+                            VoiceState.SPEAKING -> Icons.Default.Mic
+                            VoiceState.THINKING, VoiceState.PROCESSING -> Icons.Default.GraphicEq
                             VoiceState.ERROR -> Icons.Default.Refresh
                             else -> Icons.Default.Mic
                         },
                         contentDescription = "Voice Action",
                         tint = if (voiceUiState.voiceState == VoiceState.LISTENING) PyOnAccent else PyTextPrimary,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(26.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
             Text(
                 text = stateLabel,
@@ -264,20 +317,15 @@ fun VoiceAssistantScreen(
             )
 
             if (voiceUiState.liveTranscript.isNotBlank()) {
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = "\"${voiceUiState.liveTranscript}\"",
-                    style = PyTypography.bodyMedium,
+                    style = PyTypography.bodySmall,
                     color = PySignalOrange,
                     textAlign = TextAlign.Center,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-
-            if (voiceUiState.usingSystemTtsFallback && voiceUiState.voiceState == VoiceState.SPEAKING) {
-                Spacer(modifier = Modifier.height(4.dp))
-                PyBadge(text = "SYSTEM VOICE FALLBACK", color = PyStatusInfo)
             }
 
             // Missing model or error card
@@ -290,12 +338,12 @@ fun VoiceAssistantScreen(
                         .clip(RoundedCornerShape(10.dp))
                         .background(PyCardBackground)
                         .border(1.dp, PyStatusError.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                        .padding(12.dp),
+                        .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = if (voiceUiState.isSttModelMissing) "Voice model not installed" else errMessage,
-                        style = PyTypography.bodyMedium,
+                        text = if (voiceUiState.isSttModelMissing) "Voice recognition model not installed" else errMessage,
+                        style = PyTypography.bodySmall,
                         color = PyTextPrimary
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -307,7 +355,7 @@ fun VoiceAssistantScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             PyButton(
-                                text = "Use text mode",
+                                text = "Text mode",
                                 onClick = onSwitchToTextMode,
                                 isPrimary = false,
                                 modifier = Modifier.weight(1f)
@@ -330,17 +378,18 @@ fun VoiceAssistantScreen(
                 }
             }
 
-            // Speaking / Thinking controls
+            // Active speaking / thinking controls
             if (voiceUiState.voiceState == VoiceState.SPEAKING ||
-                voiceUiState.voiceState == VoiceState.THINKING
+                voiceUiState.voiceState == VoiceState.THINKING ||
+                voiceUiState.voiceState == VoiceState.PROCESSING
             ) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     PyButton(
-                        text = "Interrupt",
+                        text = "Interrupt & Speak",
                         onClick = onInterruptAndListen,
                         isPrimary = true
                     )
@@ -357,12 +406,42 @@ fun VoiceAssistantScreen(
                         isPrimary = false
                     )
                 }
-            } else if (voiceUiState.voiceState == VoiceState.IDLE) {
-                Spacer(modifier = Modifier.height(8.dp))
-                PyButton(
-                    text = "Start talking",
-                    onClick = onStartListening,
-                    isPrimary = true
+            }
+        }
+
+        // Speech Controls Strip (Auto-Speak, Continuous, Speed, Replay)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            VoiceControlChip(
+                label = if (autoSpeakEnabled) "Auto-Speak: ON" else "Auto-Speak: OFF",
+                active = autoSpeakEnabled,
+                icon = if (autoSpeakEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                onClick = onToggleAutoSpeak
+            )
+            VoiceControlChip(
+                label = if (continuousModeEnabled) "Continuous: ON" else "Continuous: OFF",
+                active = continuousModeEnabled,
+                icon = Icons.Default.Loop,
+                onClick = onToggleContinuousMode
+            )
+            VoiceControlChip(
+                label = "Speed ${String.format("%.2gx", speechSpeed)}",
+                active = speechSpeed != 1.0f,
+                icon = Icons.Default.Speed,
+                onClick = onCycleSpeechSpeed
+            )
+            if (canReplay) {
+                VoiceControlChip(
+                    label = "Replay",
+                    active = false,
+                    icon = Icons.Default.Replay,
+                    onClick = onReplayLast
                 )
             }
         }
@@ -394,74 +473,150 @@ fun VoiceAssistantScreen(
             }
         }
 
-        // Conversation Transcript
-        LazyColumn(
-            state = listState,
+        // Scrollable Conversation Transcript with Rendered Markdown
+        Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(messages.takeLast(20), key = { it.id }) { msg ->
-                val isUser = msg.sender == "user"
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (isUser) PyCardElevated else PyCardBackground)
-                        .border(
-                            1.dp,
-                            if (isUser) PySignalOrange.copy(alpha = 0.4f) else PySurfaceBorderSubtle,
-                            RoundedCornerShape(10.dp)
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(visibleMessages, key = { it.id }) { msg ->
+                    val isUser = msg.sender == "user"
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isUser) PyCardElevated else PyCardBackground)
+                            .border(
+                                1.dp,
+                                if (isUser) PySignalOrange.copy(alpha = 0.4f) else PySurfaceBorderSubtle,
+                                RoundedCornerShape(10.dp)
+                            )
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = if (isUser) "YOU" else "JARVIS",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isUser) PyAccentText else PyStatusInfo
                         )
-                        .padding(10.dp)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        if (isUser) {
+                            Text(
+                                text = msg.content.ifBlank { "..." },
+                                style = PyTypography.bodyMedium,
+                                color = PyTextPrimary
+                            )
+                        } else {
+                            PyMarkdownText(
+                                markdown = msg.content.ifBlank { "..." },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!isNearBottom && visibleMessages.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(12.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(PyCardElevated)
+                        .border(1.dp, PySignalOrange, RoundedCornerShape(16.dp))
+                        .clickable {
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(visibleMessages.lastIndex)
+                            }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    Icon(
+                        Icons.Default.KeyboardArrowDown,
+                        contentDescription = "Jump to latest",
+                        tint = PySignalOrange,
+                        modifier = Modifier.size(16.dp)
+                    )
                     Text(
-                        text = if (isUser) "YOU" else "JARVIS",
+                        text = "Latest",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (isUser) PyAccentText else PyStatusInfo
-                    )
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = msg.content.ifBlank { "..." },
-                        style = PyTypography.bodyMedium,
                         color = PyTextPrimary
                     )
                 }
             }
         }
 
-        // Bottom Bar: Mute, End Voice Session
+        // Bottom Bar: Accurate Mic/Speaker Status + End Voice Session (edge-to-edge safe)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(PyBackgroundSecondary)
                 .border(1.dp, PySurfaceBorderSubtle)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val isRecording = voiceUiState.voiceState == VoiceState.LISTENING
+            val isSpeaking = voiceUiState.voiceState == VoiceState.SPEAKING
+            val statusLabel = when {
+                voiceUiState.isMuted -> "Muted"
+                isRecording -> "Mic Recording"
+                isSpeaking -> "Speaking"
+                else -> "Mic Ready"
+            }
+            val statusIcon = when {
+                voiceUiState.isMuted -> Icons.AutoMirrored.Filled.VolumeOff
+                isSpeaking -> Icons.AutoMirrored.Filled.VolumeUp
+                else -> Icons.Default.Mic
+            }
+            val statusTint = when {
+                voiceUiState.isMuted -> PyStatusError
+                isRecording -> PySignalOrange
+                isSpeaking -> PySoftAmber
+                else -> PyTextSecondary
+            }
+
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
-                    .background(if (voiceUiState.isMuted) PyStatusError.copy(alpha = 0.16f) else PyCardElevated)
-                    .border(1.dp, PySurfaceBorder, RoundedCornerShape(8.dp))
+                    .background(
+                        when {
+                            voiceUiState.isMuted -> PyStatusError.copy(alpha = 0.16f)
+                            isRecording -> PySignalOrange.copy(alpha = 0.16f)
+                            else -> PyCardElevated
+                        }
+                    )
+                    .border(
+                        1.dp,
+                        if (isRecording) PySignalOrange else PySurfaceBorder,
+                        RoundedCornerShape(8.dp)
+                    )
                     .clickable { onToggleMute() }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
-                    imageVector = if (voiceUiState.isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.Default.Mic,
-                    contentDescription = "Mute",
-                    tint = if (voiceUiState.isMuted) PyStatusError else PyTextPrimary,
+                    imageVector = statusIcon,
+                    contentDescription = statusLabel,
+                    tint = statusTint,
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = if (voiceUiState.isMuted) "Muted" else "Mic Active",
+                    text = statusLabel,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
                     color = PyTextPrimary
@@ -471,12 +626,49 @@ fun VoiceAssistantScreen(
             PyButton(
                 text = "End Session",
                 onClick = {
-                    onStopAll()
+                    onEndSession()
                     onBack()
                 },
                 isPrimary = false
             )
         }
+    }
+}
+
+@Composable
+private fun VoiceControlChip(
+    label: String,
+    active: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (active) PyAccentContainer else PyCardBackground)
+            .border(
+                1.dp,
+                if (active) PySignalOrange else PySurfaceBorderSubtle,
+                RoundedCornerShape(16.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (active) PyAccentText else PyTextSecondary,
+            modifier = Modifier.size(13.dp)
+        )
+        Text(
+            text = label,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            color = if (active) PyAccentText else PyTextSecondary
+        )
     }
 }
 
@@ -487,6 +679,22 @@ private fun JarvisAmplitudeVisualizer(
     accentColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val isActivePulse = voiceState == VoiceState.LISTENING ||
+        voiceState == VoiceState.THINKING ||
+        voiceState == VoiceState.PROCESSING ||
+        voiceState == VoiceState.SPEAKING
+
+    val pulseTransition = rememberInfiniteTransition(label = "jarvisPulse")
+    val pulseFraction by pulseTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1000),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulseFraction"
+    )
+
     val ringColor = when (voiceState) {
         VoiceState.LISTENING -> accentColor
         VoiceState.SPEAKING -> PySoftAmber
@@ -497,32 +705,36 @@ private fun JarvisAmplitudeVisualizer(
 
     Canvas(modifier = modifier) {
         val center = Offset(size.width / 2f, size.height / 2f)
-        val baseRadius = size.minDimension * 0.30f
-        val dynamicBoost = amplitude.coerceIn(0f, 1f) * (size.minDimension * 0.16f)
+        val baseRadius = size.minDimension * 0.31f
+        val effectiveAmp = if (isActivePulse && amplitude < 0.05f) {
+            0.12f + pulseFraction * 0.18f
+        } else {
+            amplitude.coerceIn(0f, 1f)
+        }
+        val dynamicBoost = effectiveAmp * (size.minDimension * 0.14f)
 
         drawCircle(
             color = ringColor.copy(alpha = 0.20f),
-            radius = baseRadius + dynamicBoost + 14f,
+            radius = baseRadius + dynamicBoost + 10f,
             center = center,
-            style = Stroke(width = 3f)
+            style = Stroke(width = 2.5f)
         )
         drawCircle(
             color = ringColor.copy(alpha = 0.55f),
             radius = baseRadius + dynamicBoost * 0.6f,
             center = center,
-            style = Stroke(width = 4f)
+            style = Stroke(width = 3.5f)
         )
 
-        // Radial audio bars driven by real audio RMS amplitude
         val barCount = 24
         for (i in 0 until barCount) {
             val angle = (2.0 * Math.PI * i) / barCount
-            val barLength = if (amplitude > 0.01f) {
-                6f + amplitude * 24f * (0.6f + 0.4f * ((i % 3) / 2f))
+            val barLength = if (effectiveAmp > 0.02f) {
+                4f + effectiveAmp * 16f * (0.6f + 0.4f * ((i % 3) / 2f))
             } else {
-                4f
+                3f
             }
-            val startR = baseRadius + 4f
+            val startR = baseRadius + 3f
             val endR = startR + barLength
             val start = Offset(
                 x = center.x + (startR * cos(angle)).toFloat(),
@@ -533,10 +745,10 @@ private fun JarvisAmplitudeVisualizer(
                 y = center.y + (endR * sin(angle)).toFloat()
             )
             drawLine(
-                color = ringColor.copy(alpha = if (amplitude > 0.01f) 0.85f else 0.30f),
+                color = ringColor.copy(alpha = if (effectiveAmp > 0.02f) 0.85f else 0.30f),
                 start = start,
                 end = end,
-                strokeWidth = 3f
+                strokeWidth = 2.5f
             )
         }
     }

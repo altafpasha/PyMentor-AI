@@ -2,6 +2,7 @@ package com.pymentor.ai.voice.pipeline
 
 import android.app.ActivityManager
 import android.content.Context
+import android.util.Log
 import com.pymentor.ai.voice.api.SttEngine
 import com.pymentor.ai.voice.api.TtsEngine
 import com.pymentor.ai.voice.api.VadEngine
@@ -61,6 +62,10 @@ class VoiceSessionManager(
     private val onSubmitTranscript: (String) -> Unit = {},
     private val onCancelAiGeneration: () -> Unit = {}
 ) {
+    companion object {
+        const val TAG = "PyMentorVoice"
+    }
+
     private val _uiState = MutableStateFlow(VoiceSessionUiState())
     val uiState: StateFlow<VoiceSessionUiState> = _uiState.asStateFlow()
 
@@ -111,6 +116,7 @@ class VoiceSessionManager(
     fun updateConfig(newConfig: VoiceConfig) {
         config = newConfig
         sentenceChunker = SentenceChunker(newConfig.spokenLengthMode.maxSentences)
+        systemTtsFallback.setLanguage(newConfig.language)
     }
 
     fun setActiveModels(sttModelId: String?, ttsModelId: String?) {
@@ -133,11 +139,14 @@ class VoiceSessionManager(
     }
 
     fun startListening() {
+        Log.d(TAG, "startListening requested (state=${_uiState.value.voiceState}, muted=${_uiState.value.isMuted})")
         if (_uiState.value.isMuted) {
             _uiState.value = _uiState.value.copy(errorMessage = "Microphone is muted. Unmute to talk.")
             return
         }
-        if (!captureEngine.hasRecordPermission()) {
+        val hasPerm = captureEngine.hasRecordPermission()
+        Log.d(TAG, "Microphone permission granted=$hasPerm")
+        if (!hasPerm) {
             _uiState.value = _uiState.value.copy(
                 voiceState = VoiceState.ERROR,
                 errorMessage = "Microphone permission is required for voice input."
@@ -147,7 +156,8 @@ class VoiceSessionManager(
 
         // Interrupt AI / TTS immediately if active
         if (_uiState.value.voiceState == VoiceState.SPEAKING ||
-            _uiState.value.voiceState == VoiceState.THINKING
+            _uiState.value.voiceState == VoiceState.THINKING ||
+            _uiState.value.voiceState == VoiceState.PROCESSING
         ) {
             interruptPlaybackAndAi()
         }
@@ -305,6 +315,7 @@ class VoiceSessionManager(
         val result = sttRes.getOrThrow()
         sttDurationMs = result.durationMs
         val transcript = result.text.trim()
+        Log.i(TAG, "Speech recognition result received (length=${transcript.length}, durationMs=$sttDurationMs)")
         if (transcript.isEmpty()) {
             _uiState.value = _uiState.value.copy(
                 voiceState = VoiceState.IDLE,
@@ -394,15 +405,12 @@ class VoiceSessionManager(
         }
         val updatedDisplay = _uiState.value.displayResponse + token
         _uiState.value = _uiState.value.copy(displayResponse = updatedDisplay)
-
-        val sentences = sentenceChunker.appendToken(token)
-        sentences.forEach { sentence ->
-            ttsQueue.trySend(sentence)
-        }
     }
 
     fun onAiCompleted(fullText: String, autoSpeak: Boolean = true) {
         aiTotalMs = if (aiStartMs > 0L) System.currentTimeMillis() - aiStartMs else 0L
+        Log.i(TAG, "AI response completed (chars=${fullText.length}, autoSpeak=$autoSpeak, totalMs=$aiTotalMs)")
+
         val spoken = SpeechSanitizer.sanitizeForSpeech(
             fullText,
             maxSentences = config.spokenLengthMode.maxSentences
@@ -413,19 +421,28 @@ class VoiceSessionManager(
             spokenResponse = spoken
         )
 
-        if (!autoSpeak) {
+        if (!autoSpeak || spoken.isBlank()) {
             ttsQueue.close()
             _uiState.value = _uiState.value.copy(voiceState = VoiceState.IDLE)
             publishMetrics()
             return
         }
 
-        val tail = sentenceChunker.flush()
-        tail.forEach { ttsQueue.trySend(it) }
+        // Ensure microphone capture is stopped before speaking to avoid feedback loops
+        silenceMonitorJob?.cancel()
+        captureEngine.stopCapture()
+
+        if (ttsWorkerJob == null || ttsWorkerJob?.isActive != true) {
+            prepareTtsWorker()
+        }
+        val sentences = SpeechSanitizer.splitIntoSentences(spoken)
+        Log.d(TAG, "Enqueuing ${sentences.size} cleaned sentences for TTS playback")
+        sentences.forEach { ttsQueue.trySend(it) }
         ttsQueue.close()
     }
 
     fun onAiError(message: String) {
+        Log.e(TAG, "AI error: $message")
         ttsQueue.close()
         ttsWorkerJob?.cancel()
         _uiState.value = _uiState.value.copy(
@@ -434,10 +451,19 @@ class VoiceSessionManager(
         )
     }
 
+    fun replayLastResponse() {
+        val text = lastSpokenResponseText.ifBlank { _uiState.value.displayResponse }
+        if (text.isBlank()) return
+        Log.d(TAG, "Replaying last AI response")
+        speakText(text)
+    }
+
     fun speakText(text: String) {
         val clean = SpeechSanitizer.sanitizeForSpeech(text, maxSentences = config.spokenLengthMode.maxSentences)
         if (clean.isBlank()) return
         lastSpokenResponseText = clean
+        silenceMonitorJob?.cancel()
+        captureEngine.stopCapture()
         stopSpeakingOnly()
         prepareTtsWorker()
         _uiState.value = _uiState.value.copy(
@@ -480,10 +506,20 @@ class VoiceSessionManager(
                 activeTtsModelId = if (useLocalTts) ttsSpec.id else null
             )
 
+            if (!useLocalTts && !fallbackActive) {
+                Log.e(TAG, "No local TTS model loaded and system TTS fallback disabled")
+                _uiState.value = _uiState.value.copy(
+                    voiceState = VoiceState.ERROR,
+                    errorMessage = "No voice output model installed. Enable System Voice Fallback or download a TTS model."
+                )
+                return@launch
+            }
+
             try {
                 for (sentence in ttsQueue) {
                     if (sentence.isBlank()) continue
                     _uiState.value = _uiState.value.copy(voiceState = VoiceState.SPEAKING)
+                    Log.d(TAG, "TTS speak start (local=$useLocalTts, chars=${sentence.length})")
 
                     if (useLocalTts) {
                         val audioRes = ttsEngine.synthesize(sentence, speed = config.speechRate)
@@ -498,17 +534,36 @@ class VoiceSessionManager(
                                 sampleRate = audio.sampleRate,
                                 pitchMultiplier = config.speechPitch
                             )
+                        } else if (fallbackActive) {
+                            playbackEngine.requestAudioFocus()
+                            val res = try {
+                                systemTtsFallback.speakBlocking(sentence, config.speechRate, config.speechPitch)
+                            } finally {
+                                playbackEngine.abandonAudioFocus()
+                            }
+                            if (res.isFailure) {
+                                throw res.exceptionOrNull() ?: IllegalStateException("TTS playback failed.")
+                            }
                         }
                     } else if (fallbackActive) {
                         if (ttsFirstAudioMs == 0L && aiStartMs > 0L) {
                             ttsFirstAudioMs = System.currentTimeMillis() - aiStartMs
                         }
                         val t0 = System.currentTimeMillis()
-                        systemTtsFallback.speakBlocking(sentence, config.speechRate, config.speechPitch)
+                        playbackEngine.requestAudioFocus()
+                        val res = try {
+                            systemTtsFallback.speakBlocking(sentence, config.speechRate, config.speechPitch)
+                        } finally {
+                            playbackEngine.abandonAudioFocus()
+                        }
+                        if (res.isFailure) {
+                            throw res.exceptionOrNull() ?: IllegalStateException("System TTS playback failed.")
+                        }
                         playbackTotalMs += System.currentTimeMillis() - t0
                     }
                 }
 
+                Log.i(TAG, "TTS speak completed (playbackTotalMs=$playbackTotalMs)")
                 publishMetrics()
                 if (_uiState.value.voiceState == VoiceState.SPEAKING ||
                     _uiState.value.voiceState == VoiceState.THINKING
@@ -521,7 +576,13 @@ class VoiceSessionManager(
                     }
                 }
             } catch (_: CancellationException) {
-                // Interrupted cleanly
+                Log.d(TAG, "TTS worker cancelled cleanly (interrupted/stopped)")
+            } catch (e: Exception) {
+                Log.e(TAG, "TTS playback error: ${e.localizedMessage}", e)
+                _uiState.value = _uiState.value.copy(
+                    voiceState = VoiceState.ERROR,
+                    errorMessage = e.localizedMessage ?: "Text-to-Speech failed to play audio."
+                )
             }
         }
     }
@@ -549,11 +610,13 @@ class VoiceSessionManager(
         ttsWorkerJob = null
         ttsQueue.close()
         playbackEngine.stopImmediately()
+        playbackEngine.abandonAudioFocus()
         systemTtsFallback.stopImmediately()
         _uiState.value = _uiState.value.copy(isPausedSpeaking = false)
     }
 
     fun stopAll() {
+        Log.d(TAG, "stopAll called")
         silenceMonitorJob?.cancel()
         captureEngine.stopCapture()
         interruptPlaybackAndAi()
@@ -565,7 +628,32 @@ class VoiceSessionManager(
         )
     }
 
+    fun endSession() {
+        Log.i(TAG, "Session terminated by user")
+        silenceMonitorJob?.cancel()
+        captureEngine.stopCapture()
+        interruptPlaybackAndAi()
+        _uiState.value = _uiState.value.copy(
+            voiceState = VoiceState.SESSION_ENDED,
+            micAmplitude = 0f,
+            speakerAmplitude = 0f,
+            isPausedSpeaking = false,
+            liveTranscript = "",
+            errorMessage = null
+        )
+    }
+
+    fun resetSessionIfEnded() {
+        if (_uiState.value.voiceState == VoiceState.SESSION_ENDED) {
+            _uiState.value = _uiState.value.copy(
+                voiceState = VoiceState.IDLE,
+                errorMessage = null
+            )
+        }
+    }
+
     fun clearError() {
+        systemTtsFallback.reinitialize()
         _uiState.value = _uiState.value.copy(
             errorMessage = null,
             voiceState = if (_uiState.value.voiceState == VoiceState.ERROR) VoiceState.IDLE else _uiState.value.voiceState
