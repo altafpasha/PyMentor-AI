@@ -171,13 +171,42 @@ private fun VoiceModelCard(
                 )
             }
             if (isActive && isInstalled) {
-                PyBadge(text = "ACTIVE", color = PySignalOrange)
-            } else if (spec.isDefaultRecommended) {
-                PyBadge(text = "RECOMMENDED", color = PyStatusSuccess)
+                PyBadge(text = "READY • ACTIVE", color = PySignalOrange)
+            } else if (isInstalled) {
+                PyBadge(text = "READY", color = PyStatusSuccess)
+            } else if (spec.verificationStatus == "VERIFIED") {
+                PyBadge(text = "VERIFIED", color = PyStatusInfo)
             }
         }
 
         Text(text = spec.description, style = PyTypography.bodyMedium, color = PyTextSecondary)
+        Text(
+            text = "Source: ${spec.repository} • v${spec.version}",
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            color = PyTextMuted
+        )
+
+        if (progress.componentStatuses.isNotEmpty() && (isInstalled || progress.status == VoiceModelInstallStatus.FAILED)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(PyBackgroundSecondary)
+                    .border(1.dp, PySurfaceBorderSubtle, RoundedCornerShape(8.dp))
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                progress.componentStatuses.forEach { comp ->
+                    Text(
+                        text = "${if (comp.present) "✓" else "✗"} ${comp.name}",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = if (comp.present) PyStatusSuccess else PyStatusError
+                    )
+                }
+            }
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -226,8 +255,9 @@ private fun VoiceModelCard(
         }
 
         if (progress.status == VoiceModelInstallStatus.FAILED && !progress.errorMessage.isNullOrBlank()) {
+            val tag = if (progress.isPermanentFailure) "Permanent error" else "Temporary error (retryable)"
             Text(
-                text = progress.errorMessage!!,
+                text = "[$tag] ${progress.errorMessage!!}",
                 style = PyTypography.bodyMedium,
                 color = PyStatusError
             )

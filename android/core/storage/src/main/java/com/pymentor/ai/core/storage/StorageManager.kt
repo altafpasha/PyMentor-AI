@@ -9,13 +9,13 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
 
-class StorageManager(private val context: Context) {
+open class StorageManager(private val context: Context?) {
 
-    val modelsDir: File
-        get() = File(context.filesDir, "models").apply { if (!exists()) mkdirs() }
+    open val modelsDir: File
+        get() = File(context!!.filesDir, "models").apply { if (!exists()) mkdirs() }
 
     val projectsDir: File
-        get() = File(context.filesDir, "projects").apply { if (!exists()) mkdirs() }
+        get() = File(context!!.filesDir, "projects").apply { if (!exists()) mkdirs() }
 
     fun getDefaultProjectDir(): File =
         File(projectsDir, "default").apply { if (!exists()) mkdirs() }
@@ -51,29 +51,29 @@ class StorageManager(private val context: Context) {
         return runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
     }
 
-    fun getModelFile(fileName: String): File {
+    open fun getModelFile(fileName: String): File {
         return File(modelsDir, fileName)
     }
 
-    fun getPartFile(fileName: String): File {
+    open fun getPartFile(fileName: String): File {
         return File(modelsDir, "$fileName.part")
     }
 
     fun getAvailableStorageBytes(): Long {
         return try {
-            val stat = StatFs(context.filesDir.path)
+            val stat = StatFs(context!!.filesDir.path)
             stat.availableBlocksLong * stat.blockSizeLong
         } catch (_: Exception) {
             0L
         }
     }
 
-    fun hasAvailableSpace(requiredBytes: Long, safetyMarginFactor: Double = 1.2): Boolean {
+    open fun hasAvailableSpace(requiredBytes: Long, safetyMarginFactor: Double = 1.2): Boolean {
         val needed = (requiredBytes * safetyMarginFactor).toLong()
         return getAvailableStorageBytes() >= needed
     }
 
-    fun verifySha256(file: File, expectedHash: String): Boolean {
+    open fun verifySha256(file: File, expectedHash: String): Boolean {
         if (!file.exists() || !file.canRead()) return false
         return try {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -91,7 +91,7 @@ class StorageManager(private val context: Context) {
         }
     }
 
-    fun deleteModelFile(fileName: String): Boolean {
+    open fun deleteModelFile(fileName: String): Boolean {
         val primary = getModelFile(fileName)
         val part = getPartFile(fileName)
         var deleted = true

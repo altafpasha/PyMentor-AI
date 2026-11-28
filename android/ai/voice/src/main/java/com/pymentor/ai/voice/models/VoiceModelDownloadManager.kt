@@ -2,6 +2,8 @@ package com.pymentor.ai.voice.models
 
 import android.content.Context
 import com.pymentor.ai.core.storage.StorageManager
+import com.pymentor.ai.voice.api.VoiceComponentStatus
+import com.pymentor.ai.voice.api.VoiceModelArchitecture
 import com.pymentor.ai.voice.api.VoiceModelDownloadProgress
 import com.pymentor.ai.voice.api.VoiceModelInstallStatus
 import com.pymentor.ai.voice.api.VoiceModelSpec
@@ -9,25 +11,34 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 
 class VoiceModelDownloadManager(
     context: Context,
     private val storageManager: StorageManager,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val urlConnectionFactory: (String) -> HttpURLConnection = { url ->
+        URL(url).openConnection() as HttpURLConnection
+    }
 ) {
     val voiceModelsRoot: File = File(context.filesDir, "voice_models").apply { if (!exists()) mkdirs() }
     private val stagingDir: File = File(voiceModelsRoot, ".staging").apply { if (!exists()) mkdirs() }
@@ -47,14 +58,16 @@ class VoiceModelDownloadManager(
             if (activeJobs[spec.id]?.isActive == true) return@forEach
 
             val installedDir = getModelDir(spec.id)
-            if (isValidInstalledModel(installedDir, spec)) {
+            val deps = inspectDependencies(installedDir, spec)
+            if (deps.all { it.present }) {
                 val installedBytes = directorySize(installedDir)
                 flow.value = VoiceModelDownloadProgress(
                     modelId = spec.id,
                     status = VoiceModelInstallStatus.INSTALLED,
                     downloadedBytes = spec.downloadSizeBytes,
                     totalBytes = spec.downloadSizeBytes,
-                    installedSizeBytes = installedBytes
+                    installedSizeBytes = installedBytes,
+                    componentStatuses = deps
                 )
             } else {
                 val partFile = getArchivePartFile(spec.id)
@@ -64,7 +77,8 @@ class VoiceModelDownloadManager(
                     status = if (partialBytes > 0L) VoiceModelInstallStatus.PAUSED else VoiceModelInstallStatus.NOT_INSTALLED,
                     downloadedBytes = partialBytes,
                     totalBytes = spec.downloadSizeBytes,
-                    installedSizeBytes = 0L
+                    installedSizeBytes = 0L,
+                    componentStatuses = deps
                 )
             }
         }
@@ -94,13 +108,15 @@ class VoiceModelDownloadManager(
         if (activeJobs[spec.id]?.isActive == true) return
 
         val targetDir = getModelDir(spec.id)
-        if (isValidInstalledModel(targetDir, spec)) {
+        val existingDeps = inspectDependencies(targetDir, spec)
+        if (existingDeps.all { it.present }) {
             flow.value = VoiceModelDownloadProgress(
                 modelId = spec.id,
                 status = VoiceModelInstallStatus.INSTALLED,
                 downloadedBytes = spec.downloadSizeBytes,
                 totalBytes = spec.downloadSizeBytes,
-                installedSizeBytes = directorySize(targetDir)
+                installedSizeBytes = directorySize(targetDir),
+                componentStatuses = existingDeps
             )
             return
         }
@@ -109,7 +125,8 @@ class VoiceModelDownloadManager(
         if (!storageManager.hasAvailableSpace(neededBytes, safetyMarginFactor = 1.1)) {
             flow.value = flow.value.copy(
                 status = VoiceModelInstallStatus.FAILED,
-                errorMessage = "Insufficient storage space (need ~${neededBytes / (1024 * 1024)} MB free)."
+                errorMessage = "Insufficient storage space (need ~${neededBytes / (1024 * 1024)} MB free).",
+                isPermanentFailure = true
             )
             return
         }
@@ -117,151 +134,199 @@ class VoiceModelDownloadManager(
         val partFile = getArchivePartFile(spec.id)
 
         val job = scope.launch(ioDispatcher) {
-            var connection: HttpURLConnection? = null
-            try {
-                flow.value = flow.value.copy(
-                    status = VoiceModelInstallStatus.CONNECTING,
-                    errorMessage = null
-                )
+            val maxRetries = 2
+            var attempt = 0
 
-                val existingBytes = if (partFile.exists()) partFile.length() else 0L
-                var currentUrl = spec.downloadUrl
-                var redirects = 0
-                while (true) {
-                    connection?.disconnect()
-                    connection = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 15_000
-                        readTimeout = 30_000
-                        instanceFollowRedirects = false
-                        setRequestProperty("User-Agent", "PyMentorAI/1.0 (Android)")
-                        if (existingBytes > 0L) {
-                            setRequestProperty("Range", "bytes=$existingBytes-")
+            while (attempt <= maxRetries) {
+                var connection: HttpURLConnection? = null
+                try {
+                    flow.value = flow.value.copy(
+                        status = VoiceModelInstallStatus.CONNECTING,
+                        errorMessage = null,
+                        isPermanentFailure = false
+                    )
+
+                    var existingBytes = if (partFile.exists()) partFile.length() else 0L
+                    var currentUrl = spec.downloadUrl
+                    var redirects = 0
+                    var responseCode = 0
+
+                    while (true) {
+                        connection?.disconnect()
+                        connection = urlConnectionFactory(currentUrl).apply {
+                            connectTimeout = 15_000
+                            readTimeout = 30_000
+                            instanceFollowRedirects = false
+                            setRequestProperty("User-Agent", "PyMentorAI/1.0 (Android)")
+                            if (existingBytes > 0L) {
+                                setRequestProperty("Range", "bytes=$existingBytes-")
+                            }
+                        }
+                        responseCode = connection.responseCode
+                        if (responseCode in listOf(301, 302, 303, 307, 308) && redirects < 6) {
+                            val loc = connection.getHeaderField("Location") ?: break
+                            currentUrl = URL(URL(currentUrl), loc).toString()
+                            redirects++
+                        } else if (responseCode == 416 && existingBytes > 0L) {
+                            partFile.delete()
+                            existingBytes = 0L
+                            redirects++
+                        } else {
+                            break
                         }
                     }
-                    val code = connection.responseCode
-                    if (code in listOf(301, 302, 303, 307, 308) && redirects < 6) {
-                        val loc = connection.getHeaderField("Location") ?: break
-                        currentUrl = URL(URL(currentUrl), loc).toString()
-                        redirects++
-                    } else {
-                        break
+
+                    val isResuming = responseCode == HttpURLConnection.HTTP_PARTIAL
+                    val isOk = responseCode == HttpURLConnection.HTTP_OK
+                    if (!isResuming && !isOk) {
+                        val (permanent, msg) = classifyHttpError(responseCode)
+                        if (!permanent && attempt < maxRetries) {
+                            attempt++
+                            delay(1000L * attempt)
+                            continue
+                        }
+                        flow.value = flow.value.copy(
+                            status = VoiceModelInstallStatus.FAILED,
+                            errorMessage = msg,
+                            isPermanentFailure = permanent
+                        )
+                        return@launch
                     }
-                }
 
-                val responseCode = connection!!.responseCode
-                val isResuming = responseCode == HttpURLConnection.HTTP_PARTIAL
-                val isOk = responseCode == HttpURLConnection.HTTP_OK
-                if (!isResuming && !isOk) {
-                    flow.value = flow.value.copy(
-                        status = VoiceModelInstallStatus.FAILED,
-                        errorMessage = "Download failed (HTTP $responseCode)."
+                    val contentLength = connection!!.contentLengthLong
+                    val totalBytes = when {
+                        isResuming && contentLength > 0L -> existingBytes + contentLength
+                        contentLength > 0L -> contentLength
+                        else -> spec.downloadSizeBytes
+                    }
+
+                    val buffer = ByteArray(64 * 1024)
+                    var downloaded = if (isResuming) existingBytes else 0L
+                    var lastSpeedTime = System.currentTimeMillis()
+                    var bytesSinceLast = 0L
+                    var speed = 0L
+
+                    flow.value = VoiceModelDownloadProgress(
+                        modelId = spec.id,
+                        status = VoiceModelInstallStatus.DOWNLOADING,
+                        downloadedBytes = downloaded,
+                        totalBytes = totalBytes
                     )
-                    return@launch
-                }
 
-                val contentLength = connection.contentLengthLong
-                val totalBytes = when {
-                    isResuming && contentLength > 0L -> existingBytes + contentLength
-                    contentLength > 0L -> contentLength
-                    else -> spec.downloadSizeBytes
-                }
+                    FileOutputStream(partFile, isResuming).use { fos ->
+                        connection.inputStream.use { input ->
+                            var read: Int
+                            while (input.read(buffer).also { read = it } != -1) {
+                                ensureActive()
+                                fos.write(buffer, 0, read)
+                                downloaded += read
+                                bytesSinceLast += read
 
-                val buffer = ByteArray(64 * 1024)
-                var downloaded = if (isResuming) existingBytes else 0L
-                var lastSpeedTime = System.currentTimeMillis()
-                var bytesSinceLast = 0L
-                var speed = 0L
-
-                flow.value = VoiceModelDownloadProgress(
-                    modelId = spec.id,
-                    status = VoiceModelInstallStatus.DOWNLOADING,
-                    downloadedBytes = downloaded,
-                    totalBytes = totalBytes
-                )
-
-                FileOutputStream(partFile, isResuming).use { fos ->
-                    connection.inputStream.use { input ->
-                        var read: Int
-                        while (input.read(buffer).also { read = it } != -1) {
-                            ensureActive()
-                            fos.write(buffer, 0, read)
-                            downloaded += read
-                            bytesSinceLast += read
-
-                            val now = System.currentTimeMillis()
-                            if (now - lastSpeedTime >= 800L) {
-                                speed = (bytesSinceLast * 1000L) / (now - lastSpeedTime).coerceAtLeast(1L)
-                                lastSpeedTime = now
-                                bytesSinceLast = 0L
-                                flow.value = VoiceModelDownloadProgress(
-                                    modelId = spec.id,
-                                    status = VoiceModelInstallStatus.DOWNLOADING,
-                                    downloadedBytes = downloaded,
-                                    totalBytes = totalBytes,
-                                    speedBytesPerSec = speed
-                                )
+                                val now = System.currentTimeMillis()
+                                if (now - lastSpeedTime >= 800L) {
+                                    speed = (bytesSinceLast * 1000L) / (now - lastSpeedTime).coerceAtLeast(1L)
+                                    lastSpeedTime = now
+                                    bytesSinceLast = 0L
+                                    flow.value = VoiceModelDownloadProgress(
+                                        modelId = spec.id,
+                                        status = VoiceModelInstallStatus.DOWNLOADING,
+                                        downloadedBytes = downloaded,
+                                        totalBytes = totalBytes,
+                                        speedBytesPerSec = speed
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                if (spec.sha256.isNotBlank() && !storageManager.verifySha256(partFile, spec.sha256)) {
+                    if (totalBytes > 0L && downloaded != totalBytes) {
+                        partFile.delete()
+                        flow.value = flow.value.copy(
+                            status = VoiceModelInstallStatus.FAILED,
+                            errorMessage = "Incomplete archive ($downloaded / $totalBytes bytes). Tap Retry.",
+                            isPermanentFailure = false
+                        )
+                        return@launch
+                    }
+
+                    if (spec.sha256.isNotBlank() && !storageManager.verifySha256(partFile, spec.sha256)) {
+                        partFile.delete()
+                        flow.value = flow.value.copy(
+                            status = VoiceModelInstallStatus.FAILED,
+                            errorMessage = "Checksum verification failed (corrupted download).",
+                            isPermanentFailure = false
+                        )
+                        return@launch
+                    }
+
+                    flow.value = flow.value.copy(
+                        status = VoiceModelInstallStatus.EXTRACTING,
+                        downloadedBytes = totalBytes,
+                        totalBytes = totalBytes,
+                        speedBytesPerSec = 0L
+                    )
+
+                    val tempExtractDir = File(stagingDir, "${spec.id}_extract")
+                    if (tempExtractDir.exists()) tempExtractDir.deleteRecursively()
+                    tempExtractDir.mkdirs()
+
+                    extractTarBz2(partFile, tempExtractDir)
+
+                    val deps = inspectDependencies(tempExtractDir, spec)
+                    if (!deps.all { it.present }) {
+                        val missing = deps.filterNot { it.present }.joinToString(", ") { it.name }
+                        tempExtractDir.deleteRecursively()
+                        partFile.delete()
+                        flow.value = flow.value.copy(
+                            status = VoiceModelInstallStatus.FAILED,
+                            errorMessage = "Extracted archive is missing required dependencies: $missing",
+                            isPermanentFailure = true,
+                            componentStatuses = deps
+                        )
+                        return@launch
+                    }
+
+                    if (targetDir.exists()) targetDir.deleteRecursively()
+                    if (!tempExtractDir.renameTo(targetDir)) {
+                        tempExtractDir.copyRecursively(targetDir, overwrite = true)
+                        tempExtractDir.deleteRecursively()
+                    }
                     partFile.delete()
-                    flow.value = flow.value.copy(
-                        status = VoiceModelInstallStatus.FAILED,
-                        errorMessage = "Checksum verification failed (corrupted download)."
+
+                    val installedBytes = directorySize(targetDir)
+                    val verifiedDeps = inspectDependencies(targetDir, spec)
+                    flow.value = VoiceModelDownloadProgress(
+                        modelId = spec.id,
+                        status = VoiceModelInstallStatus.INSTALLED,
+                        downloadedBytes = totalBytes,
+                        totalBytes = totalBytes,
+                        installedSizeBytes = installedBytes,
+                        componentStatuses = verifiedDeps
                     )
                     return@launch
-                }
-
-                flow.value = flow.value.copy(
-                    status = VoiceModelInstallStatus.EXTRACTING,
-                    downloadedBytes = totalBytes,
-                    totalBytes = totalBytes,
-                    speedBytesPerSec = 0L
-                )
-
-                val tempExtractDir = File(stagingDir, "${spec.id}_extract")
-                if (tempExtractDir.exists()) tempExtractDir.deleteRecursively()
-                tempExtractDir.mkdirs()
-
-                extractTarBz2(partFile, tempExtractDir)
-
-                if (!isValidInstalledModel(tempExtractDir, spec)) {
-                    tempExtractDir.deleteRecursively()
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    val (permanent, msg) = classifyException(t)
+                    if (!permanent && attempt < maxRetries) {
+                        attempt++
+                        delay(1000L * attempt)
+                        continue
+                    }
                     flow.value = flow.value.copy(
                         status = VoiceModelInstallStatus.FAILED,
-                        errorMessage = "Extracted archive is missing required model files."
+                        errorMessage = msg,
+                        isPermanentFailure = permanent
                     )
                     return@launch
+                } finally {
+                    connection?.disconnect()
+                    if (attempt >= maxRetries || !isActive) {
+                        activeJobs.remove(spec.id)
+                    }
                 }
-
-                if (targetDir.exists()) targetDir.deleteRecursively()
-                if (!tempExtractDir.renameTo(targetDir)) {
-                    tempExtractDir.copyRecursively(targetDir, overwrite = true)
-                    tempExtractDir.deleteRecursively()
-                }
-                partFile.delete()
-
-                val installedBytes = directorySize(targetDir)
-                flow.value = VoiceModelDownloadProgress(
-                    modelId = spec.id,
-                    status = VoiceModelInstallStatus.INSTALLED,
-                    downloadedBytes = totalBytes,
-                    totalBytes = totalBytes,
-                    installedSizeBytes = installedBytes
-                )
-            } catch (ce: kotlinx.coroutines.CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                flow.value = flow.value.copy(
-                    status = VoiceModelInstallStatus.FAILED,
-                    errorMessage = t.localizedMessage ?: "Download failed."
-                )
-            } finally {
-                connection?.disconnect()
-                activeJobs.remove(spec.id)
             }
+            activeJobs.remove(spec.id)
         }
         activeJobs[spec.id] = job
     }
@@ -300,6 +365,116 @@ class VoiceModelDownloadManager(
         return deleted
     }
 
+    suspend fun checkVoiceModelHealth(spec: VoiceModelSpec): Pair<Int?, String> = withContext(ioDispatcher) {
+        var connection: HttpURLConnection? = null
+        try {
+            var currentUrl = spec.downloadUrl
+            var redirects = 0
+            var code = 0
+            var method = "HEAD"
+
+            while (true) {
+                connection?.disconnect()
+                connection = urlConnectionFactory(currentUrl).apply {
+                    requestMethod = method
+                    connectTimeout = 10_000
+                    readTimeout = 10_000
+                    instanceFollowRedirects = false
+                    setRequestProperty("User-Agent", "PyMentorAI/1.0 (Android)")
+                    if (method == "GET") setRequestProperty("Range", "bytes=0-0")
+                }
+                code = connection.responseCode
+                if (code == 405 && method == "HEAD") {
+                    method = "GET"
+                    continue
+                }
+                if (code in listOf(301, 302, 303, 307, 308) && redirects < 6) {
+                    val loc = connection.getHeaderField("Location") ?: break
+                    currentUrl = URL(URL(currentUrl), loc).toString()
+                    redirects++
+                } else {
+                    break
+                }
+            }
+            if (code == HttpURLConnection.HTTP_OK || code == HttpURLConnection.HTTP_PARTIAL) {
+                code to "Verified online source (HTTP $code)"
+            } else {
+                val (_, errMsg) = classifyHttpError(code)
+                code to errMsg
+            }
+        } catch (t: Throwable) {
+            val (_, errMsg) = classifyException(t)
+            null to errMsg
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    fun inspectDependencies(dir: File, spec: VoiceModelSpec): List<VoiceComponentStatus> {
+        if (!dir.exists() || !dir.isDirectory) {
+            return when (spec.architecture) {
+                VoiceModelArchitecture.MOONSHINE_V1, VoiceModelArchitecture.MOONSHINE_V2 -> listOf(
+                    VoiceComponentStatus("Main encoder", false),
+                    VoiceComponentStatus("Decoder", false),
+                    VoiceComponentStatus("Vocabulary (tokens.txt)", false)
+                )
+                VoiceModelArchitecture.WHISPER -> listOf(
+                    VoiceComponentStatus("Encoder", false),
+                    VoiceComponentStatus("Decoder", false),
+                    VoiceComponentStatus("Vocabulary (tokens.txt)", false)
+                )
+                VoiceModelArchitecture.PIPER_VITS -> listOf(
+                    VoiceComponentStatus("Main model (.onnx)", false),
+                    VoiceComponentStatus("Vocabulary (tokens.txt)", false),
+                    VoiceComponentStatus("Phonemizer (espeak-ng-data)", false)
+                )
+                VoiceModelArchitecture.KITTEN, VoiceModelArchitecture.KOKORO -> listOf(
+                    VoiceComponentStatus("Main model (.onnx)", false),
+                    VoiceComponentStatus("Vocabulary (tokens.txt)", false),
+                    VoiceComponentStatus("Speaker voices (voices.bin)", false),
+                    VoiceComponentStatus("Phonemizer (espeak-ng-data)", false)
+                )
+            }
+        }
+
+        val files = dir.walkTopDown().filter { it.isFile && it.length() > 0L }.toList()
+        val hasTokens = files.any { it.name.endsWith("tokens.txt") }
+        val hasOnnx = files.any { it.name.endsWith(".onnx") }
+        val hasEncoder = files.any { it.name.contains("encode", ignoreCase = true) && it.name.endsWith(".onnx") }
+        val hasDecoder = files.any { it.name.contains("decode", ignoreCase = true) && it.name.endsWith(".onnx") }
+        val hasVoices = files.any { it.name == "voices.bin" }
+        val hasEspeak = dir.walkTopDown().any { it.isDirectory && it.name == "espeak-ng-data" } &&
+            files.any { it.path.contains("espeak-ng-data") }
+
+        return when (spec.architecture) {
+            VoiceModelArchitecture.MOONSHINE_V1, VoiceModelArchitecture.MOONSHINE_V2 -> listOf(
+                VoiceComponentStatus("Main encoder", hasEncoder),
+                VoiceComponentStatus("Decoder", hasDecoder),
+                VoiceComponentStatus("Vocabulary (tokens.txt)", hasTokens)
+            )
+            VoiceModelArchitecture.WHISPER -> listOf(
+                VoiceComponentStatus("Encoder", hasEncoder),
+                VoiceComponentStatus("Decoder", hasDecoder),
+                VoiceComponentStatus("Vocabulary (tokens.txt)", hasTokens)
+            )
+            VoiceModelArchitecture.PIPER_VITS -> listOf(
+                VoiceComponentStatus("Main model (.onnx)", hasOnnx),
+                VoiceComponentStatus("Vocabulary (tokens.txt)", hasTokens),
+                VoiceComponentStatus("Phonemizer (espeak-ng-data)", hasEspeak)
+            )
+            VoiceModelArchitecture.KITTEN, VoiceModelArchitecture.KOKORO -> listOf(
+                VoiceComponentStatus("Main model (.onnx)", hasOnnx),
+                VoiceComponentStatus("Vocabulary (tokens.txt)", hasTokens),
+                VoiceComponentStatus("Speaker voices (voices.bin)", hasVoices),
+                VoiceComponentStatus("Phonemizer (espeak-ng-data)", hasEspeak)
+            )
+        }
+    }
+
+    private fun isValidInstalledModel(dir: File, spec: VoiceModelSpec): Boolean {
+        return inspectDependencies(dir, spec).all { it.present }
+    }
+
     private fun getArchivePartFile(modelId: String): File = File(stagingDir, "$modelId.tar.bz2.part")
 
     private fun extractTarBz2(archiveFile: File, destDir: File) {
@@ -335,12 +510,23 @@ class VoiceModelDownloadManager(
         }
     }
 
-    private fun isValidInstalledModel(dir: File, spec: VoiceModelSpec): Boolean {
-        if (!dir.exists() || !dir.isDirectory) return false
-        val files = dir.walkTopDown().filter { it.isFile && it.length() > 0L }.toList()
-        val hasOnnx = files.any { it.name.endsWith(".onnx") }
-        val hasTokens = files.any { it.name.endsWith("tokens.txt") }
-        return hasOnnx && hasTokens
+    private fun classifyHttpError(code: Int): Pair<Boolean, String> {
+        return when (code) {
+            HttpURLConnection.HTTP_NOT_FOUND -> true to "HTTP 404: Voice model archive not found."
+            HttpURLConnection.HTTP_FORBIDDEN, HttpURLConnection.HTTP_UNAUTHORIZED -> true to "HTTP $code: Access denied by host."
+            429 -> false to "HTTP 429: Rate limit reached. Retry shortly."
+            in 500..599 -> false to "HTTP $code: Server error. Please retry."
+            else -> false to "Download failed (HTTP $code)."
+        }
+    }
+
+    private fun classifyException(t: Throwable): Pair<Boolean, String> {
+        return when (t) {
+            is SocketTimeoutException -> false to "Connection timed out."
+            is UnknownHostException -> false to "No internet connection."
+            is IOException -> false to "Network connection interrupted: ${t.localizedMessage ?: "reset"}"
+            else -> false to (t.localizedMessage ?: "Download failed.")
+        }
     }
 
     private fun directorySize(dir: File): Long {

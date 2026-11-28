@@ -126,6 +126,9 @@ data class VoiceModelSpec(
     val license: String,
     val downloadUrl: String,
     val sha256: String = "",
+    val repository: String = "k2-fsa/sherpa-onnx",
+    val version: String = "1.0",
+    val verificationStatus: String = "VERIFIED",
     val isDefaultRecommended: Boolean = false,
     val description: String = ""
 )
@@ -140,6 +143,11 @@ enum class VoiceModelInstallStatus {
     FAILED
 }
 
+data class VoiceComponentStatus(
+    val name: String,
+    val present: Boolean
+)
+
 data class VoiceModelDownloadProgress(
     val modelId: String,
     val status: VoiceModelInstallStatus = VoiceModelInstallStatus.NOT_INSTALLED,
@@ -147,7 +155,9 @@ data class VoiceModelDownloadProgress(
     val totalBytes: Long = 0L,
     val speedBytesPerSec: Long = 0L,
     val installedSizeBytes: Long = 0L,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val isPermanentFailure: Boolean = false,
+    val componentStatuses: List<VoiceComponentStatus> = emptyList()
 ) {
     val progressFraction: Float
         get() = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
