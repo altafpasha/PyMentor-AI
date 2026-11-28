@@ -54,12 +54,15 @@ class SherpaSttEngine : SttEngine {
                     val modelConfig = when (modelSpec.architecture) {
                         VoiceModelArchitecture.MOONSHINE_V1,
                         VoiceModelArchitecture.MOONSHINE_V2 -> {
+                            fun File.isModelWeight(): Boolean =
+                                name.endsWith(".onnx", ignoreCase = true) || name.endsWith(".ort", ignoreCase = true)
+
                             val mergedDecoder = allFiles.firstOrNull {
-                                it.name.contains("merged", ignoreCase = true) && it.name.endsWith(".onnx")
+                                it.name.contains("merged", ignoreCase = true) && it.isModelWeight()
                             }
                             val encoder = allFiles.firstOrNull {
-                                it.name.contains("encode", ignoreCase = true) && it.name.endsWith(".onnx")
-                            } ?: error("Moonshine encoder.onnx missing")
+                                it.name.contains("encode", ignoreCase = true) && it.isModelWeight()
+                            } ?: error("Moonshine encoder model missing")
 
                             val moonshine = if (mergedDecoder != null) {
                                 // Moonshine v2
@@ -70,14 +73,14 @@ class SherpaSttEngine : SttEngine {
                             } else {
                                 // Moonshine v1
                                 val preprocessor = allFiles.firstOrNull {
-                                    it.name.contains("preprocess", ignoreCase = true) && it.name.endsWith(".onnx")
-                                } ?: error("Moonshine preprocess.onnx missing")
+                                    it.name.contains("preprocess", ignoreCase = true) && it.isModelWeight()
+                                } ?: error("Moonshine preprocess model missing")
                                 val uncached = allFiles.firstOrNull {
-                                    it.name.contains("uncached", ignoreCase = true) && it.name.endsWith(".onnx")
-                                } ?: error("Moonshine uncached_decode.onnx missing")
+                                    it.name.contains("uncached", ignoreCase = true) && it.isModelWeight()
+                                } ?: error("Moonshine uncached_decode model missing")
                                 val cached = allFiles.firstOrNull {
-                                    it.name.contains("cached", ignoreCase = true) && it.name.endsWith(".onnx")
-                                } ?: error("Moonshine cached_decode.onnx missing")
+                                    it.name.contains("cached", ignoreCase = true) && it.isModelWeight()
+                                } ?: error("Moonshine cached_decode model missing")
 
                                 OfflineMoonshineModelConfig(
                                     preprocessor = preprocessor.absolutePath,

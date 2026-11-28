@@ -355,8 +355,40 @@ $userAsk<|im_end|>
         val hasLesson = !context.lessonId.isNullOrBlank() && !context.lessonTitle.isNullOrBlank()
         val hasSelection = !context.selectedCode.isNullOrBlank()
         val hasExecutionOutput = !context.terminalOutput.isNullOrBlank() || !context.compilerErrors.isNullOrBlank()
+        val lowerMsg = userMessage.trim().lowercase()
+        val intent = IntentClassifier.classify(
+            userMessage = userMessage,
+            mode = if (action == AiAction.CHAT) TutorMode.ASK else TutorMode.LEARN,
+            hasSelection = hasSelection,
+            hasError = hasExecutionOutput
+        )
 
-        val lessonRelevanceRule = """
+        val isConversationalChat = action == AiAction.CHAT && !isQuizActive
+        val wantsCodeContext = !isConversationalChat ||
+            hasSelection ||
+            intent in setOf(
+                ConversationIntent.CODE_EXPLANATION,
+                ConversationIntent.DEBUG,
+                ConversationIntent.CODE_REVIEW,
+                ConversationIntent.HINT_REQUEST
+            ) ||
+            listOf("my code", "this code", "editor", "failing", "error", "bug", "task", "exercise", "check my")
+                .any { lowerMsg.contains(it) }
+        val wantsLessonTheory = !isConversationalChat ||
+            listOf("this lesson", "current lesson", "lesson example").any { lowerMsg.contains(it) }
+
+        val lessonRelevanceRule = if (isConversationalChat) {
+            """
+JARVIS INTERACTIVE MENTOR RULES:
+- Respond directly and naturally to the user's actual message.
+- Do NOT assume the user is asking about their current lesson unless they mention it.
+- Do NOT force loops, variables, or unrelated lesson examples into your answer.
+- If they say hi or ask to learn Python, welcome them warmly, gauge their level, and offer a simple starting point.
+- Use conversation history to answer follow-up questions (e.g., "example", "I don't understand").
+- Inspect editor code only when they ask about their code, errors, or task.
+- Explain concepts simply, one step at a time, in a friendly and encouraging tone.""".trimIndent()
+        } else {
+            """
 STRICT LESSON RELEVANCE RULE:
 You must teach and respond based on the student's CURRENT LESSON CONTEXT.
 The current lesson content, objectives, exercise and title are authoritative.
@@ -366,6 +398,7 @@ The current lesson content, objectives, exercise and title are authoritative.
 - Do not assume that the editor code defines a different lesson topic.
 - Do not reuse stale context from a previously opened lesson.
 - If lesson context is missing, do not pretend you know the current lesson; focus only on the provided code or ask what they are learning.""".trimIndent()
+        }
 
         val actionInstruction = when (action) {
             AiAction.EXPLAIN -> """[ACTION: EXPLAIN]
@@ -421,8 +454,8 @@ Answer the student's question concisely using the current lesson context if rele
             }
         }
 
-        val lessonBlock = if (hasLesson) {
-            buildString {
+        val lessonBlock = when {
+            hasLesson && wantsLessonTheory -> buildString {
                 append("\n--- CURRENT LESSON CONTEXT ---\n")
                 append("LESSON ID: ${context.lessonId}\n")
                 if (!context.moduleTitle.isNullOrBlank()) append("MODULE: ${context.moduleTitle}\n")
@@ -442,50 +475,58 @@ Answer the student's question concisely using the current lesson context if rele
                     append("CURRENT EXERCISE: ${context.currentExercise}\n")
                 }
             }
-        } else {
-            "\n--- CURRENT LESSON CONTEXT ---\nLESSON ID: NONE (Standalone IDE session)\n"
+            hasLesson -> buildString {
+                append("\n--- OPTIONAL BACKGROUND (ONLY IF RELEVANT TO USER'S QUESTION) ---\n")
+                append("Current lesson in app: ${context.lessonTitle} (${context.moduleTitle ?: "Python"})\n")
+                if (!context.userLevel.isNullOrBlank()) append("Student level: ${context.userLevel}\n")
+            }
+            else -> if (!isConversationalChat) {
+                "\n--- CURRENT LESSON CONTEXT ---\nLESSON ID: NONE (Standalone IDE session)\n"
+            } else ""
         }
 
-        val historyBlock = if (context.conversationHistory.isNotEmpty()) {
-            buildString {
-                append("\n--- Recent Conversation ---\n")
-                context.conversationHistory.takeLast(4).forEach { (role, text) ->
-                    val clean = text.replace(Regex("<think>[\\s\\S]*?</think>"), "").trim()
-                    if (clean.isNotEmpty()) append("$role: ${clean.take(280)}\n")
+        val chatHistoryTurns = buildString {
+            context.conversationHistory.takeLast(8).forEach { (role, text) ->
+                val clean = text.replace(Regex("<think>[\\s\\S]*?</think>"), "").trim()
+                if (clean.isNotEmpty()) {
+                    val chatRole = if (role.equals("user", ignoreCase = true)) "user" else "assistant"
+                    append("<|im_start|>$chatRole\n${clean.take(500)}<|im_end|>\n")
                 }
             }
-        } else ""
+        }
 
         val contextBlock = buildString {
-            append("\n--- IDE & Learning Context ---\n")
-            if (context.aiPersonalization) {
+            if (context.aiPersonalization && (!context.userName.isNullOrBlank() || !context.progressSummary.isNullOrBlank())) {
+                append("\n--- Student Profile ---\n")
                 if (!context.userName.isNullOrBlank()) append("Student: ${context.userName}\n")
                 if (!context.progressSummary.isNullOrBlank()) append("Progress: ${context.progressSummary}\n")
                 if (context.weakTopics.isNotEmpty()) append("Weak Topics: ${context.weakTopics.joinToString(", ")}\n")
-                append("Preferences: depth=${context.explanationDepth}, length=${context.responseLength}\n")
             }
-            if (!context.currentTaskTitle.isNullOrBlank()) {
-                append("Current Task: ${context.currentTaskTitle}\n")
-                if (!context.currentTaskRequirements.isNullOrBlank()) {
-                    append("Task Requirements: ${context.currentTaskRequirements}\n")
+            if (wantsCodeContext) {
+                append("\n--- IDE & Task Context ---\n")
+                if (!context.currentTaskTitle.isNullOrBlank()) {
+                    append("Current Task: ${context.currentTaskTitle}\n")
+                    if (!context.currentTaskRequirements.isNullOrBlank()) {
+                        append("Task Requirements: ${context.currentTaskRequirements}\n")
+                    }
                 }
-            }
-            if (context.previousAttempts.isNotEmpty()) {
-                append("Recent Attempts: ${context.previousAttempts.takeLast(2).joinToString(" | ")}\n")
-            }
-            append("File: ${context.fileName} | Language: ${context.language} | Cursor Line: ${context.cursorLine ?: 1}\n")
-            if (hasSelection) {
-                append("Selected Code (PRIMARY FOCUS):\n```python\n${context.selectedCode}\n```\n")
-            }
-            if (context.fullCode.isNotBlank()) {
-                val snippet = context.fullCode.lines().take(40).joinToString("\n")
-                append("Active File Snippet:\n```python\n$snippet\n```\n")
-            }
-            if (!context.compilerErrors.isNullOrBlank()) {
-                append("Compiler/Runtime Errors:\n${context.compilerErrors.take(500)}\n")
-            }
-            if (!context.terminalOutput.isNullOrBlank() && action == AiAction.DEBUG) {
-                append("Terminal Output:\n${context.terminalOutput.take(500)}\n")
+                if (context.previousAttempts.isNotEmpty()) {
+                    append("Recent Attempts: ${context.previousAttempts.takeLast(2).joinToString(" | ")}\n")
+                }
+                append("File: ${context.fileName} | Language: ${context.language} | Cursor Line: ${context.cursorLine ?: 1}\n")
+                if (hasSelection) {
+                    append("Selected Code (PRIMARY FOCUS):\n```python\n${context.selectedCode}\n```\n")
+                }
+                if (context.fullCode.isNotBlank()) {
+                    val snippet = context.fullCode.lines().take(40).joinToString("\n")
+                    append("Active File Snippet:\n```python\n$snippet\n```\n")
+                }
+                if (!context.compilerErrors.isNullOrBlank()) {
+                    append("Compiler/Runtime Errors:\n${context.compilerErrors.take(500)}\n")
+                }
+                if (!context.terminalOutput.isNullOrBlank() && action == AiAction.DEBUG) {
+                    append("Terminal Output:\n${context.terminalOutput.take(500)}\n")
+                }
             }
         }
 
@@ -496,7 +537,7 @@ VOICE MENTOR MODE (JARVIS):
 - Use simple vocabulary for beginners; explain one concept at a time.
 - Do NOT use Markdown formatting, bullet lists, or tables.
 - Do NOT read raw code symbols aloud; describe what the code does naturally (e.g., "Your print function displays Hello PyMentor").
-- End with a brief encouraging follow-up question when helpful.""".trimIndent()
+- Ask a short, natural follow-up question only when helpful (not on every turn).""".trimIndent()
         } else ""
 
         return """<|im_start|>system
@@ -504,9 +545,8 @@ $SYSTEM_BASE
 
 $lessonRelevanceRule
 ${if (voiceRule.isNotEmpty()) "\n$voiceRule\n" else ""}
-$actionInstruction<|im_end|>
-$lessonBlock$historyBlock$contextBlock
-<|im_start|>user
+$actionInstruction$lessonBlock$contextBlock<|im_end|>
+$chatHistoryTurns<|im_start|>user
 $userMessage<|im_end|>
 <|im_start|>assistant
 """

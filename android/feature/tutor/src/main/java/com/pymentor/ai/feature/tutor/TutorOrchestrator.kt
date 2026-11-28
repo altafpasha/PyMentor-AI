@@ -163,15 +163,18 @@ class TutorOrchestrator(
             AiAction.TEACH -> TutorMode.LEARN
             AiAction.REVIEW -> TutorMode.REVIEW
             AiAction.QUIZ -> TutorMode.QUIZ
-            AiAction.CHAT -> _uiState.value.currentMode
+            AiAction.CHAT -> if (nextQuizActive) TutorMode.QUIZ else TutorMode.ASK
         }
 
-        // Prevent stale history from another lesson from overriding current lesson context
-        val priorHistory = if (lessonChanged) {
+        // Preserve active session conversation history (bounded to recent turns),
+        // clearing only when switching lessons during explicit lesson-scoped actions.
+        val isLessonScopedAction = action in setOf(AiAction.TEACH, AiAction.QUIZ)
+        val priorHistory = if (lessonChanged && isLessonScopedAction) {
             emptyList()
         } else {
             _uiState.value.messages
                 .filter { it.content.isNotBlank() }
+                .takeLast(12)
                 .map { it.sender to it.content }
         }
 
@@ -208,6 +211,12 @@ class TutorOrchestrator(
             hintLevel = nextHintLevel,
             isQuizActive = nextQuizActive
         )
+        runCatching {
+            android.util.Log.d(
+                "PyMentorVoiceAI",
+                "runIdeAction: action=$action mode=$mappedMode voice=${context.isVoiceSession} lesson=${context.lessonId}:${context.lessonTitle} history=${priorHistory.size} promptChars=${prompt.length} userMsg='${trimmed.take(120)}'"
+            )
+        }
         executePromptStream(prompt, userMsg, assistantMsgId)
     }
 
@@ -288,6 +297,12 @@ class TutorOrchestrator(
                 }
                 val finalAssistant = _uiState.value.messages.firstOrNull { it.id == assistantMsgId }
                 if (finalAssistant != null && finalAssistant.content.isNotBlank()) {
+                    runCatching {
+                        android.util.Log.d(
+                            "PyMentorVoiceAI",
+                            "responseReceived: chars=${finalAssistant.content.length}"
+                        )
+                    }
                     onPersistMessage(finalAssistant.copy(isStreaming = false))
                     voiceStreamListener?.onCompleted(finalAssistant.content)
                 } else {
@@ -297,6 +312,9 @@ class TutorOrchestrator(
                 // Normal cancellation via stopGeneration()
             } catch (e: Exception) {
                 val errMsg = e.localizedMessage ?: "Generation interrupted"
+                runCatching {
+                    android.util.Log.e("PyMentorVoiceAI", "inferenceFailure: $errMsg", e)
+                }
                 voiceStreamListener?.onError(errMsg)
                 _uiState.value = _uiState.value.copy(
                     error = errMsg,

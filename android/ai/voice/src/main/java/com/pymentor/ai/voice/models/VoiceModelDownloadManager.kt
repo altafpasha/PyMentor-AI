@@ -438,10 +438,13 @@ class VoiceModelDownloadManager(
         }
 
         val files = dir.walkTopDown().filter { it.isFile && it.length() > 0L }.toList()
+        fun File.isModelWeight(): Boolean =
+            name.endsWith(".onnx", ignoreCase = true) || name.endsWith(".ort", ignoreCase = true)
+
         val hasTokens = files.any { it.name.endsWith("tokens.txt") }
-        val hasOnnx = files.any { it.name.endsWith(".onnx") }
-        val hasEncoder = files.any { it.name.contains("encode", ignoreCase = true) && it.name.endsWith(".onnx") }
-        val hasDecoder = files.any { it.name.contains("decode", ignoreCase = true) && it.name.endsWith(".onnx") }
+        val hasOnnx = files.any { it.isModelWeight() }
+        val hasEncoder = files.any { it.name.contains("encode", ignoreCase = true) && it.isModelWeight() }
+        val hasDecoder = files.any { it.name.contains("decode", ignoreCase = true) && it.isModelWeight() }
         val hasVoices = files.any { it.name == "voices.bin" }
         val hasEspeak = dir.walkTopDown().any { it.isDirectory && it.name == "espeak-ng-data" } &&
             files.any { it.path.contains("espeak-ng-data") }

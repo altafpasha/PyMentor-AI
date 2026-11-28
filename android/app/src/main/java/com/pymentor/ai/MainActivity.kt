@@ -527,6 +527,10 @@ fun MainAppScaffold() {
                     isVoiceSession = true,
                     maxSpokenSentences = maxSentences
                 )
+                android.util.Log.d(
+                    "PyMentorVoiceAI",
+                    "voiceSubmit: model=${activeModelName ?: "none"} engineState=$engineState lesson=${ctx.lessonId} msg='${spoken.take(120)}'"
+                )
                 tutorOrchestrator.runIdeAction(AiAction.CHAT, spoken, ctx)
                 scope.launch(Dispatchers.IO) {
                     val (updatedMissions, updatedAct) = missionRepo.onAiQuery()
