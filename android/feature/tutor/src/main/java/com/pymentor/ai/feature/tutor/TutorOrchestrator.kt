@@ -54,6 +54,26 @@ class TutorOrchestrator(
 
     private var currentStreamJob: Job? = null
 
+    @Volatile
+    private var selectedModelName: String = "local-gguf"
+
+    @Volatile
+    private var activeInferenceEngineName: String = "MobileLLM-Native"
+
+    private data class FailedTurnRequest(
+        val action: AiAction,
+        val userText: String,
+        val context: AiTutorContext
+    )
+
+    @Volatile
+    private var lastFailedRequest: FailedTurnRequest? = null
+
+    fun setActiveModelInfo(modelName: String?, engineName: String = "MobileLLM-Native") {
+        selectedModelName = modelName?.takeIf { it.isNotBlank() } ?: "none"
+        activeInferenceEngineName = engineName
+    }
+
     interface VoiceStreamListener {
         fun onToken(token: String)
         fun onCompleted(fullText: String)
@@ -129,8 +149,24 @@ class TutorOrchestrator(
         val trimmed = userText.trim()
         if (trimmed.isEmpty() || _uiState.value.isGenerating) return
 
+        val requestId = UUID.randomUUID().toString().take(8)
+
         if (inferenceEngine.state.value != EngineState.Ready) {
             val errMsg = "No local AI model loaded. Download or load a compatible model from Models to chat offline."
+            lastFailedRequest = FailedTurnRequest(action, trimmed, context)
+            logDiagnostics(
+                requestId = requestId,
+                userTranscript = trimmed,
+                structured = PromptTemplates.buildStructuredRequest(context, trimmed),
+                historyCount = _uiState.value.messages.count { it.content.isNotBlank() },
+                payload = "",
+                inferenceStartMs = 0L,
+                inferenceEndMs = 0L,
+                rawResponse = "",
+                finalResponse = errMsg,
+                responseSource = "ERROR_ENGINE_NOT_READY",
+                fallbackTriggered = false
+            )
             _uiState.value = _uiState.value.copy(
                 currentAction = action,
                 error = errMsg
@@ -138,6 +174,8 @@ class TutorOrchestrator(
             voiceStreamListener?.onError(errMsg)
             return
         }
+
+        lastFailedRequest = null
 
         val lessonChanged = context.lessonId != _uiState.value.currentLessonId
         val selectionHash = (context.lessonId.orEmpty() + "|" + context.selectedCode.orEmpty() + "|" + context.fileName).hashCode()
@@ -173,7 +211,7 @@ class TutorOrchestrator(
             emptyList()
         } else {
             _uiState.value.messages
-                .filter { it.content.isNotBlank() }
+                .filter { it.content.isNotBlank() && (it.sender == "user" || it.sender == "assistant") }
                 .takeLast(12)
                 .map { it.sender to it.content }
         }
@@ -192,6 +230,7 @@ class TutorOrchestrator(
             isStreaming = true
         )
 
+        val boundedMessages = (_uiState.value.messages + userMsg + initialAssistantMsg).takeLast(100)
         _uiState.value = _uiState.value.copy(
             currentMode = mappedMode,
             currentAction = action,
@@ -199,25 +238,59 @@ class TutorOrchestrator(
             isQuizActive = nextQuizActive,
             lastSelectionHash = selectionHash,
             hintLevel = nextHintLevel,
-            messages = _uiState.value.messages + userMsg + initialAssistantMsg,
+            messages = boundedMessages,
             draftInput = "",
             isGenerating = true,
             error = null
         )
 
+        val codeCtx = PromptTemplates.buildCodeAIContext(enrichedContext)
+        runCatching {
+            android.util.Log.d(
+                "PyMentorCodeAI",
+                buildString {
+                    appendLine("AI_ACTION: ${codeCtx.action}")
+                    appendLine("EDITOR_FILE: ${codeCtx.fileName}")
+                    appendLine("LIVE_EDITOR_CODE:")
+                    appendLine(codeCtx.selectedCode ?: codeCtx.userCode.ifBlank { "<EMPTY>" })
+                    appendLine("LESSON_SAMPLE_CODE:")
+                    appendLine(codeCtx.lessonSampleCode ?: "<NONE>")
+                    appendLine("CONTEXT_SOURCE: ${codeCtx.contextSource}")
+                    append("REQUEST_ID: $requestId")
+                }
+            )
+        }
+        val structured = PromptTemplates.buildStructuredRequest(
+            context = enrichedContext,
+            userMessage = trimmed,
+            hintLevel = nextHintLevel,
+            isQuizActive = nextQuizActive
+        )
         val prompt = PromptTemplates.buildActionPrompt(
             context = enrichedContext,
             userMessage = trimmed,
             hintLevel = nextHintLevel,
             isQuizActive = nextQuizActive
         )
-        runCatching {
-            android.util.Log.d(
-                "PyMentorVoiceAI",
-                "runIdeAction: action=$action mode=$mappedMode voice=${context.isVoiceSession} lesson=${context.lessonId}:${context.lessonTitle} history=${priorHistory.size} promptChars=${prompt.length} userMsg='${trimmed.take(120)}'"
-            )
-        }
-        executePromptStream(prompt, userMsg, assistantMsgId)
+        executePromptStream(
+            prompt = prompt,
+            userMsg = userMsg,
+            assistantMsgId = assistantMsgId,
+            requestId = requestId,
+            structured = structured,
+            historyCount = priorHistory.size
+        )
+    }
+
+    fun retryLastFailedRequest(): Boolean {
+        val failed = lastFailedRequest ?: return false
+        runIdeAction(failed.action, failed.userText, failed.context)
+        return true
+    }
+
+    fun startNewConversation() {
+        lastFailedRequest = null
+        clearChat()
     }
 
     fun sendMessage(
@@ -271,17 +344,33 @@ class TutorOrchestrator(
             selectedCode = selectedCode,
             errorOutput = errorOutput
         )
-        executePromptStream(prompt, userMsg, assistantMsgId)
+        executePromptStream(
+            prompt = prompt,
+            userMsg = userMsg,
+            assistantMsgId = assistantMsgId,
+            requestId = UUID.randomUUID().toString().take(8),
+            structured = com.pymentor.ai.prompts.StructuredPromptRequest(
+                systemInstructions = "TutorMode=${_uiState.value.currentMode}",
+                userMessage = trimmed,
+                editorCode = selectedCode.ifBlank { contextCode }.takeIf { it.isNotBlank() },
+                conversationHistory = priorHistory.takeLast(12)
+            ),
+            historyCount = priorHistory.size
+        )
     }
 
     private fun executePromptStream(
         prompt: String,
         userMsg: ChatMessage,
-        assistantMsgId: String
+        assistantMsgId: String,
+        requestId: String,
+        structured: com.pymentor.ai.prompts.StructuredPromptRequest,
+        historyCount: Int
     ) {
         currentStreamJob = scope.launch(ioDispatcher) {
             onPersistMessage(userMsg)
             val builder = StringBuilder()
+            val inferenceStartMs = System.currentTimeMillis()
             try {
                 inferenceEngine.generateStream(prompt, InferenceParams()).collect { chunk ->
                     builder.append(chunk.token)
@@ -295,26 +384,51 @@ class TutorOrchestrator(
                         }
                     )
                 }
+                val inferenceEndMs = System.currentTimeMillis()
+                val rawResponse = builder.toString()
                 val finalAssistant = _uiState.value.messages.firstOrNull { it.id == assistantMsgId }
-                if (finalAssistant != null && finalAssistant.content.isNotBlank()) {
-                    runCatching {
-                        android.util.Log.d(
-                            "PyMentorVoiceAI",
-                            "responseReceived: chars=${finalAssistant.content.length}"
-                        )
-                    }
-                    onPersistMessage(finalAssistant.copy(isStreaming = false))
-                    voiceStreamListener?.onCompleted(finalAssistant.content)
+                val finalDisplay = finalAssistant?.content?.takeIf { it.isNotBlank() } ?: rawResponse
+
+                logDiagnostics(
+                    requestId = requestId,
+                    userTranscript = userMsg.content,
+                    structured = structured,
+                    historyCount = historyCount,
+                    payload = prompt,
+                    inferenceStartMs = inferenceStartMs,
+                    inferenceEndMs = inferenceEndMs,
+                    rawResponse = rawResponse,
+                    finalResponse = finalDisplay,
+                    responseSource = activeInferenceEngineName,
+                    fallbackTriggered = false
+                )
+
+                if (finalDisplay.isNotBlank()) {
+                    onPersistMessage((finalAssistant ?: ChatMessage(id = assistantMsgId, sender = "assistant", content = finalDisplay)).copy(isStreaming = false))
+                    voiceStreamListener?.onCompleted(finalDisplay)
                 } else {
-                    voiceStreamListener?.onCompleted(builder.toString())
+                    val emptyErr = "AI model returned an empty response. Please try again."
+                    _uiState.value = _uiState.value.copy(error = emptyErr)
+                    voiceStreamListener?.onError(emptyErr)
                 }
             } catch (_: CancellationException) {
                 // Normal cancellation via stopGeneration()
             } catch (e: Exception) {
+                val inferenceEndMs = System.currentTimeMillis()
                 val errMsg = e.localizedMessage ?: "Generation interrupted"
-                runCatching {
-                    android.util.Log.e("PyMentorVoiceAI", "inferenceFailure: $errMsg", e)
-                }
+                logDiagnostics(
+                    requestId = requestId,
+                    userTranscript = userMsg.content,
+                    structured = structured,
+                    historyCount = historyCount,
+                    payload = prompt,
+                    inferenceStartMs = inferenceStartMs,
+                    inferenceEndMs = inferenceEndMs,
+                    rawResponse = builder.toString(),
+                    finalResponse = errMsg,
+                    responseSource = "ERROR_EXCEPTION",
+                    fallbackTriggered = false
+                )
                 voiceStreamListener?.onError(errMsg)
                 _uiState.value = _uiState.value.copy(
                     error = errMsg,
@@ -331,6 +445,43 @@ class TutorOrchestrator(
                     }
                 )
             }
+        }
+    }
+
+    private fun logDiagnostics(
+        requestId: String,
+        userTranscript: String,
+        structured: com.pymentor.ai.prompts.StructuredPromptRequest,
+        historyCount: Int,
+        payload: String,
+        inferenceStartMs: Long,
+        inferenceEndMs: Long,
+        rawResponse: String,
+        finalResponse: String,
+        responseSource: String,
+        fallbackTriggered: Boolean
+    ) {
+        runCatching {
+            android.util.Log.d(
+                "PyMentorVoiceAI",
+                buildString {
+                    appendLine("VOICE_REQUEST_ID=$requestId")
+                    appendLine("USER_TRANSCRIPT=${userTranscript.take(200)}")
+                    appendLine("SELECTED_MODEL=$selectedModelName")
+                    appendLine("INFERENCE_ENGINE=$activeInferenceEngineName")
+                    appendLine("SYSTEM_PROMPT=${structured.systemInstructions.take(160).replace('\n', ' ')}")
+                    appendLine("LESSON_CONTEXT=${structured.currentLesson ?: "none"}")
+                    appendLine("EDITOR_CONTEXT=${structured.editorCode?.take(120)?.replace('\n', ' ') ?: "none"}")
+                    appendLine("CONVERSATION_HISTORY_COUNT=$historyCount")
+                    appendLine("REQUEST_PAYLOAD_CHARS=${payload.length}")
+                    appendLine("INFERENCE_START=$inferenceStartMs")
+                    appendLine("INFERENCE_END=$inferenceEndMs")
+                    appendLine("RAW_MODEL_RESPONSE=${rawResponse.take(200).replace('\n', ' ')}")
+                    appendLine("FINAL_DISPLAY_RESPONSE=${finalResponse.take(200).replace('\n', ' ')}")
+                    appendLine("RESPONSE_SOURCE=$responseSource")
+                    append("FALLBACK_TRIGGERED=$fallbackTriggered")
+                }
+            )
         }
     }
 

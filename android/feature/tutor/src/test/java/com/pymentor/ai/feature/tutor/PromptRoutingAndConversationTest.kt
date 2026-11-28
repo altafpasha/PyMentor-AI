@@ -157,4 +157,155 @@ class PromptRoutingAndConversationTest {
         assertTrue(!voiceError.isNullOrBlank())
         assertTrue(orchestrator.uiState.value.error?.contains("No local AI model loaded") == true)
     }
+
+    @Test
+    fun `real DefaultAiInferenceEngine answers all 10 sequential questions relevantly without forcing loops`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = com.pymentor.ai.runtime.DefaultAiInferenceEngine(
+            bridge = com.pymentor.ai.runtime.MobileLlmNativeBridge(),
+            workerDispatcher = dispatcher
+        )
+        engine.loadModel("/fake/model.gguf", 2048)
+
+        val orchestrator = TutorOrchestrator(engine, this, dispatcher)
+        val questions = listOf(
+            "What is Python?",
+            "What is a variable?",
+            "Explain functions in Python.",
+            "What is a list?",
+            "What is machine learning?",
+            "What is the difference between a list and a tuple?",
+            "Hi, teach me Python.",
+            "Give me a real-world example.",
+            "Explain this in very simple words.",
+            "Help me debug my code."
+        )
+
+        questions.forEach { q ->
+            orchestrator.runIdeAction(AiAction.CHAT, q, loopsLessonContext())
+            advanceUntilIdle()
+        }
+
+        val replies = orchestrator.uiState.value.messages
+            .filter { it.sender == "assistant" }
+            .map { it.content }
+
+        assertEquals(10, replies.size)
+        assertTrue("Q1 should explain Python: ${replies[0]}", replies[0].contains("Python", ignoreCase = true) && !replies[0].contains("for loop", ignoreCase = true))
+        assertTrue("Q2 should explain variables: ${replies[1]}", replies[1].contains("variable", ignoreCase = true))
+        assertTrue("Q3 should explain functions: ${replies[2]}", replies[2].contains("function", ignoreCase = true))
+        assertTrue("Q4 should explain lists: ${replies[3]}", replies[3].contains("list", ignoreCase = true))
+        assertTrue("Q5 should explain machine learning: ${replies[4]}", replies[4].contains("machine learning", ignoreCase = true))
+        assertTrue("Q6 should compare list and tuple: ${replies[5]}", replies[5].contains("mutable", ignoreCase = true) || replies[5].contains("tuple", ignoreCase = true))
+        assertTrue("Q7 should welcome & teach Python: ${replies[6]}", replies[6].contains("Python", ignoreCase = true) && !replies[6].contains("for loop", ignoreCase = true))
+        assertTrue("Q8 should give example: ${replies[7]}", replies[7].contains("example", ignoreCase = true))
+        assertTrue("Q9 should explain simply: ${replies[8]}", replies[8].contains("simple words", ignoreCase = true))
+        assertTrue("Q10 should inspect code: ${replies[9]}", replies[9].contains("code", ignoreCase = true))
+    }
+
+    @Test
+    fun `follow-up questions resolve prior context and retry preserves failed question`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = com.pymentor.ai.runtime.DefaultAiInferenceEngine(
+            bridge = com.pymentor.ai.runtime.MobileLlmNativeBridge(),
+            workerDispatcher = dispatcher
+        )
+        val orchestrator = TutorOrchestrator(engine, this, dispatcher)
+
+        // Fail while model is unloaded
+        orchestrator.runIdeAction(AiAction.CHAT, "What is Python?", loopsLessonContext())
+        assertTrue(orchestrator.uiState.value.error?.contains("No local AI model loaded") == true)
+
+        // Load model and retry the preserved question
+        engine.loadModel("/fake/model.gguf", 2048)
+        assertTrue(orchestrator.retryLastFailedRequest())
+        advanceUntilIdle()
+
+        orchestrator.runIdeAction(AiAction.CHAT, "Where is it used?", loopsLessonContext())
+        advanceUntilIdle()
+        orchestrator.runIdeAction(AiAction.CHAT, "Can I use it for AI?", loopsLessonContext())
+        advanceUntilIdle()
+
+        val replies = orchestrator.uiState.value.messages
+            .filter { it.sender == "assistant" }
+            .map { it.content }
+
+        assertEquals(3, replies.size)
+        assertTrue(replies[0].contains("Python", ignoreCase = true))
+        assertTrue(replies[1].contains("used in", ignoreCase = true))
+        assertTrue(replies[2].contains("AI", ignoreCase = true))
+
+        // New conversation clears stale history
+        orchestrator.startNewConversation()
+        advanceUntilIdle()
+        assertTrue(orchestrator.uiState.value.messages.isEmpty())
+    }
+
+    @Test
+    fun `all 7 live editor code scenarios are analyzed accurately without substituting lesson sample`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = com.pymentor.ai.runtime.DefaultAiInferenceEngine(
+            bridge = com.pymentor.ai.runtime.MobileLlmNativeBridge(),
+            workerDispatcher = dispatcher
+        )
+        engine.loadModel("/fake/model.gguf", 2048)
+
+        fun helloLessonWithLiveCode(code: String, action: AiAction): AiTutorContext = AiTutorContext(
+            lessonId = "L01",
+            lessonTitle = "Hello, Python!",
+            moduleTitle = "Introduction",
+            theoryContent = "Use print() to display text.",
+            lessonExample = "print(\"Hello, PyMentor!\")",
+            expectedOutput = "Hello, PyMentor!",
+            fullCode = code,
+            currentAction = action
+        )
+
+        val orchestrator = TutorOrchestrator(engine, this, dispatcher)
+
+        // Test 1: Original code
+        orchestrator.runIdeAction(AiAction.EXPLAIN, "Explain what this code does.", helloLessonWithLiveCode("print(\"Hello, PyMentor!\")", AiAction.EXPLAIN))
+        advanceUntilIdle()
+        val r1 = orchestrator.uiState.value.messages.last { it.sender == "assistant" }.content
+        assertTrue("Test 1 should analyze Hello, PyMentor!: $r1", r1.contains("Hello, PyMentor!"))
+
+        // Test 2: User changes code
+        orchestrator.runIdeAction(AiAction.TEACH, "Teach the Python concept used in this code.", helloLessonWithLiveCode("age = 20\nprint(age)", AiAction.TEACH))
+        advanceUntilIdle()
+        val r2 = orchestrator.uiState.value.messages.last { it.sender == "assistant" }.content
+        assertTrue("Test 2 should analyze age variable: $r2", r2.contains("age"))
+        assertFalse("Test 2 must not display Hello, PyMentor!: $r2", r2.contains("Hello, PyMentor!"))
+
+        // Test 3: Syntax error
+        orchestrator.runIdeAction(AiAction.DEBUG, "Analyze and debug any issues in this code.", helloLessonWithLiveCode("print int('age')", AiAction.DEBUG))
+        advanceUntilIdle()
+        val r3 = orchestrator.uiState.value.messages.last { it.sender == "assistant" }.content
+        assertTrue("Test 3 should identify print() syntax error: $r3", r3.contains("SyntaxError", ignoreCase = true) || r3.contains("parentheses", ignoreCase = true))
+
+        // Test 4: Undefined variable
+        orchestrator.runIdeAction(AiAction.DEBUG, "Analyze and debug any issues in this code.", helloLessonWithLiveCode("print(username)", AiAction.DEBUG))
+        advanceUntilIdle()
+        val r4 = orchestrator.uiState.value.messages.last { it.sender == "assistant" }.content
+        assertTrue("Test 4 should identify undefined username: $r4", r4.contains("username") && r4.contains("not defined", ignoreCase = true))
+
+        // Test 5: Different code (loop)
+        orchestrator.runIdeAction(AiAction.EXPLAIN, "Explain what this code does.", helloLessonWithLiveCode("for i in range(5):\n    print(i)", AiAction.EXPLAIN))
+        advanceUntilIdle()
+        val r5 = orchestrator.uiState.value.messages.last { it.sender == "assistant" }.content
+        assertTrue("Test 5 should analyze loop: $r5", r5.contains("loop", ignoreCase = true))
+
+        // Test 6: User replaces everything
+        orchestrator.runIdeAction(AiAction.REVIEW, "Review this code.", helloLessonWithLiveCode("name = \"Altaf\"\nprint(\"Welcome\", name)", AiAction.REVIEW))
+        advanceUntilIdle()
+        val r6 = orchestrator.uiState.value.messages.last { it.sender == "assistant" }.content
+        assertTrue("Test 6 should analyze name variable: $r6", r6.contains("name"))
+        assertFalse("Test 6 must not analyze Hello, PyMentor!: $r6", r6.contains("Hello, PyMentor!"))
+
+        // Test 7: Empty editor
+        orchestrator.runIdeAction(AiAction.EXPLAIN, "Explain what this code does.", helloLessonWithLiveCode("", AiAction.EXPLAIN))
+        advanceUntilIdle()
+        val r7 = orchestrator.uiState.value.messages.last { it.sender == "assistant" }.content
+        assertTrue("Test 7 should report empty editor: $r7", r7.contains("empty", ignoreCase = true))
+        assertFalse("Test 7 must not analyze Hello, PyMentor!: $r7", r7.contains("Hello, PyMentor!"))
+    }
 }

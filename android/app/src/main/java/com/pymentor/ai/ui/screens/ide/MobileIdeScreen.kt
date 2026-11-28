@@ -127,6 +127,7 @@ fun MobileIdeScreen(
         modifier = modifier
             .fillMaxSize()
             .background(PyBackground)
+            .padding(bottom = com.pymentor.ai.ui.components.LocalFloatingBottomNavHeight.current)
     ) {
         // Compact Editor-First Top Toolbar
         if (!activeLessonLabel.isNullOrBlank() && !isImeVisible) {
@@ -572,6 +573,9 @@ fun MobileIdeScreen(
                             fileName = state.activeFile?.name ?: "main.py",
                             cursorLine = state.cursorLineNumber,
                             selectedCode = state.selectedText,
+                            liveCode = activeTfv.text,
+                            activeLessonLabel = activeLessonLabel,
+                            activeModelName = if (isModelReady) "Local Model" else "None",
                             hasErrors = state.terminalOutput.contains("Error") || (state.exitCode != null && state.exitCode != 0),
                             isModelReady = isModelReady,
                             tutorState = tutorState,
@@ -708,6 +712,9 @@ private fun InlineIdeAiMentorPanel(
     fileName: String,
     cursorLine: Int,
     selectedCode: String,
+    liveCode: String,
+    activeLessonLabel: String?,
+    activeModelName: String?,
     hasErrors: Boolean,
     isModelReady: Boolean,
     tutorState: TutorChatState,
@@ -722,6 +729,7 @@ private fun InlineIdeAiMentorPanel(
 ) {
     var customPrompt by remember { mutableStateOf("") }
     var lastRequestedAction by remember { mutableStateOf<Pair<AiAction, String>?>(null) }
+    var showContextPreview by remember { mutableStateOf(false) }
 
     val triggerAction: (AiAction, String) -> Unit = { action, prompt ->
         if (!tutorState.isGenerating) {
@@ -797,9 +805,72 @@ private fun InlineIdeAiMentorPanel(
                     )
                 }
             } else {
-                PyBadge(
-                    text = if (isModelReady) "READY" else "UNLOADED",
-                    color = if (isModelReady) PyStatusSuccess else PyTextMuted
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "CTX",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (showContextPreview) PySignalOrange else PyTextSecondary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (showContextPreview) PySignalOrange.copy(alpha = 0.16f) else PyCardElevated)
+                            .border(
+                                1.dp,
+                                if (showContextPreview) PySignalOrange else PySurfaceBorder,
+                                RoundedCornerShape(4.dp)
+                            )
+                            .clickable { showContextPreview = !showContextPreview }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                    PyBadge(
+                        text = if (isModelReady) "READY" else "UNLOADED",
+                        color = if (isModelReady) PyStatusSuccess else PyTextMuted
+                    )
+                }
+            }
+        }
+
+        if (showContextPreview) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(PyCardBackground)
+                    .border(1.dp, PySurfaceBorderSubtle, RoundedCornerShape(6.dp))
+                    .padding(6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "AI CONTEXT · $fileName (line $cursorLine) · ${tutorState.currentAction} · ${activeModelName ?: "None"}",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PyAccentText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!activeLessonLabel.isNullOrBlank()) {
+                    Text(
+                        text = "Lesson: $activeLessonLabel",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp,
+                        color = PyTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    text = "Live Code: ${selectedCode.ifBlank { liveCode }.ifBlank { "<EMPTY>" }}",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.sp,
+                    color = PyTextPrimary,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

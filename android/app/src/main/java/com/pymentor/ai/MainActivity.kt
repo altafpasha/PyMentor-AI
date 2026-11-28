@@ -408,7 +408,13 @@ fun MainAppScaffold() {
     val buildJarvisContext: (AiAction) -> AiTutorContext = { action ->
         val lesson = activeLesson ?: OfflineCurriculum.allLessons.firstOrNull { it.id == currentLessonId }
         val mod = activeModule ?: curriculumLevels.firstOrNull { lvl -> lvl.lessons.any { it.id == currentLessonId } }
-        val hasErrorOutput = ideState.exitCode != null && ideState.exitCode != 0
+        val liveCode = ideViewModel.getCurrentEditorCode()
+        val liveSelected = ideViewModel.getCurrentSelectedCode().takeIf { it.isNotBlank() }
+        val liveFileName = ideViewModel.getCurrentFileName()
+        val liveCursorLine = ideViewModel.getCurrentCursorLine()
+        val liveTerminal = ideViewModel.getCurrentTerminalOutput()
+        val liveExitCode = ideViewModel.getCurrentExitCode()
+        val hasErrorOutput = liveExitCode != null && liveExitCode != 0
         AiTutorContext(
             lessonId = lesson?.id,
             lessonTitle = lesson?.title,
@@ -418,13 +424,13 @@ fun MainAppScaffold() {
             lessonExample = lesson?.codeExample,
             expectedOutput = lesson?.expectedOutput,
             currentExercise = lesson?.practicePrompt?.takeIf { it.isNotBlank() } ?: activeTask.instructions,
-            selectedCode = ideState.selectedText.takeIf { it.isNotBlank() },
-            fullCode = ideState.activeFile?.content ?: "",
-            fileName = ideState.activeFile?.name ?: "main.py",
-            cursorLine = ideState.cursorLineNumber,
+            selectedCode = liveSelected,
+            fullCode = liveCode,
+            fileName = liveFileName,
+            cursorLine = liveCursorLine,
             language = "Python",
-            terminalOutput = ideState.terminalOutput.takeIf { it.isNotBlank() },
-            compilerErrors = if (hasErrorOutput) ideState.terminalOutput else null,
+            terminalOutput = liveTerminal.takeIf { it.isNotBlank() },
+            compilerErrors = if (hasErrorOutput) liveTerminal else null,
             currentAction = action,
             completedLessons = completedLessonIds.toList(),
             userLevel = prefs.skillLevel,
@@ -633,11 +639,19 @@ fun MainAppScaffold() {
         }
     }
 
-    // Auto-play TTS for finished assistant responses when enabled
+    LaunchedEffect(activeModelName) {
+        tutorOrchestrator.setActiveModelInfo(
+            modelName = activeModelName,
+            engineName = if (com.pymentor.ai.runtime.MobileLlmNativeBridge.isNativeLoaded) "MobileLLM-Native" else "JVM-Fallback"
+        )
+    }
+
+    // Auto-play TTS for finished assistant responses when enabled (text chat only; VoiceSessionManager owns TTS on Screen.Voice)
     val lastAssistantMsg = tutorState.messages.lastOrNull { it.sender == "assistant" && !it.isStreaming }
     var lastSpokenMsgId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(lastAssistantMsg?.id, prefs.autoPlaySpeech, prefs.voiceEnabled) {
-        if (prefs.voiceEnabled && prefs.autoPlaySpeech && lastAssistantMsg != null &&
+        val onVoiceScreen = navController.currentDestination?.route == Screen.Voice.route
+        if (!onVoiceScreen && prefs.voiceEnabled && prefs.autoPlaySpeech && lastAssistantMsg != null &&
             lastAssistantMsg.id != lastSpokenMsgId && lastAssistantMsg.content.isNotBlank()
         ) {
             lastSpokenMsgId = lastAssistantMsg.id
@@ -1026,102 +1040,82 @@ fun MainAppScaffold() {
             currentRoute != Screen.Onboarding.route &&
             currentRoute != Screen.Voice.route &&
             currentRoute != Screen.VoiceModels.route
+        val showFloatingBottomNav = showNavChrome && !useRail && !isImeVisible
+        val navBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val floatingBottomClearance = if (showFloatingBottomNav) {
+            com.pymentor.ai.ui.components.FloatingBottomNavClearance + navBarBottomInset
+        } else if (showNavChrome && !useRail) {
+            navBarBottomInset
+        } else {
+            0.dp
+        }
 
-        Scaffold(
-            containerColor = PyBackground,
-            contentWindowInsets = WindowInsets.safeDrawing,
-            bottomBar = {
-                if (showNavChrome && !useRail && !isImeVisible) {
-                    NavigationBar(
-                        containerColor = PyBackgroundSecondary,
-                        contentColor = PyTextPrimary,
-                        tonalElevation = 0.dp,
-                        modifier = Modifier.border(1.dp, PySurfaceBorderSubtle)
-                    ) {
-                        BottomNavItems.forEach { screen ->
-                            val selected = currentRoute == screen.route
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateTo(screen.route) },
-                                icon = { Icon(screen.icon, contentDescription = screen.title, modifier = Modifier.size(20.dp)) },
-                                label = {
-                                    Text(
-                                        text = screen.title,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        letterSpacing = 0.6.sp
-                                    )
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = PyAccentText,
-                                    selectedTextColor = PyAccentText,
-                                    indicatorColor = PyAccentContainer,
-                                    unselectedIconColor = PyTextSecondary,
-                                    unselectedTextColor = PyTextSecondary
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                if (showNavChrome && useRail) {
-                    NavigationRail(
-                        containerColor = PyBackgroundSecondary,
-                        contentColor = PyTextPrimary,
-                        modifier = Modifier.border(1.dp, PySurfaceBorderSubtle)
-                    ) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        BottomNavItems.forEach { screen ->
-                            val selected = currentRoute == screen.route
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { navigateTo(screen.route) },
-                                icon = { Icon(screen.icon, contentDescription = screen.title, modifier = Modifier.size(20.dp)) },
-                                label = {
-                                    Text(
-                                        text = screen.title,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = PyAccentText,
-                                    selectedTextColor = PyAccentText,
-                                    indicatorColor = PyAccentContainer,
-                                    unselectedIconColor = PyTextSecondary,
-                                    unselectedTextColor = PyTextSecondary
-                                )
-                            )
-                        }
-                    }
-                }
-
-                if (!isStateRestored) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .background(PyBackground),
-                        contentAlignment = androidx.compose.ui.Alignment.Center
-                    ) {
-                        com.pymentor.ai.ui.components.PyMentorLogoMark(size = 56.dp)
-                    }
-                } else NavHost(
-                    navController = navController,
-                    startDestination = if (prefs.onboardingCompleted) Screen.Home.route else Screen.Onboarding.route,
+        Box(modifier = Modifier.fillMaxSize()) {
+            Scaffold(
+                containerColor = PyBackground,
+                contentWindowInsets = WindowInsets.safeDrawing.only(
+                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                )
+            ) { innerPadding ->
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .background(PyBackground)
+                        .fillMaxSize()
+                        .padding(innerPadding)
                 ) {
+                    if (showNavChrome && useRail) {
+                        NavigationRail(
+                            containerColor = PyBackgroundSecondary,
+                            contentColor = PyTextPrimary,
+                            modifier = Modifier.border(1.dp, PySurfaceBorderSubtle)
+                        ) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            BottomNavItems.forEach { screen ->
+                                val selected = currentRoute == screen.route
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { navigateTo(screen.route) },
+                                    icon = { Icon(screen.icon, contentDescription = screen.title, modifier = Modifier.size(20.dp)) },
+                                    label = {
+                                        Text(
+                                            text = screen.title,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = PyAccentText,
+                                        selectedTextColor = PyAccentText,
+                                        indicatorColor = PyAccentContainer,
+                                        unselectedIconColor = PyTextSecondary,
+                                        unselectedTextColor = PyTextSecondary
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    CompositionLocalProvider(
+                        com.pymentor.ai.ui.components.LocalFloatingBottomNavHeight provides floatingBottomClearance
+                    ) {
+                        if (!isStateRestored) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .background(PyBackground),
+                                contentAlignment = androidx.compose.ui.Alignment.Center
+                            ) {
+                                com.pymentor.ai.ui.components.PyMentorLogoMark(size = 56.dp)
+                            }
+                        } else NavHost(
+                            navController = navController,
+                            startDestination = if (prefs.onboardingCompleted) Screen.Home.route else Screen.Onboarding.route,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(PyBackground)
+                        ) {
                     composable(Screen.Home.route) {
                         HomeDashboardScreen(
                             state = dashboardState,
@@ -1556,10 +1550,12 @@ fun MainAppScaffold() {
                             onRejectAiDiff = { ideViewModel.rejectAiDiff() },
                             onProposeAiDiff = { orig, prop, exp -> ideViewModel.proposeAiDiff(orig, prop, exp) },
                             onAskAiMentor = { mode, prompt ->
+                                ideViewModel.flushPendingSave()
                                 tutorOrchestrator.setMode(mode)
                                 tutorOrchestrator.sendContextualMessage(prompt, buildJarvisContext(AiAction.CHAT))
                             },
                             onRunAiAction = { action, prompt ->
+                                ideViewModel.flushPendingSave()
                                 tutorOrchestrator.runIdeAction(action, prompt, buildJarvisContext(action))
                             },
                             onStopAiGeneration = { tutorOrchestrator.stopGeneration() },
@@ -1783,7 +1779,11 @@ fun MainAppScaffold() {
                                 }
                             },
                             onReplayLast = { voiceSessionManager.replayLastResponse() },
-                            onClearHistory = { tutorOrchestrator.clearChat() },
+                            onClearHistory = { tutorOrchestrator.startNewConversation() },
+                            onNewConversation = {
+                                voiceSessionManager.stopAll()
+                                tutorOrchestrator.startNewConversation()
+                            },
                             onQuickAction = { action, prompt ->
                                 val maxSentences = when (prefs.spokenAnswerLength) {
                                     "Brief" -> 2
@@ -1800,10 +1800,16 @@ fun MainAppScaffold() {
                             onOpenVoiceModels = { navigateTo(Screen.VoiceModels.route) },
                             onRetry = {
                                 voiceSessionManager.clearError()
-                                if (voiceSessionManager.hasRecordPermission()) {
-                                    voiceSessionManager.startListening()
-                                } else {
-                                    audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                val preservedQuestion = voiceSessionState.liveTranscript
+                                if (preservedQuestion.isNotBlank()) {
+                                    voiceSessionManager.prepareExternalAiTurn(preservedQuestion)
+                                }
+                                if (!tutorOrchestrator.retryLastFailedRequest()) {
+                                    if (voiceSessionManager.hasRecordPermission()) {
+                                        voiceSessionManager.startListening()
+                                    } else {
+                                        audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
                                 }
                             }
                         )
@@ -1917,8 +1923,19 @@ fun MainAppScaffold() {
                             isRunning = isBenchmarkRunning,
                             lastResult = lastBenchmark
                         )
+                        }
                     }
                 }
+            }
+        }
+
+            if (showFloatingBottomNav) {
+                com.pymentor.ai.ui.components.PyGlassBottomNavBar(
+                    items = BottomNavItems,
+                    currentRoute = currentRoute,
+                    onNavigate = navigateTo,
+                    modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+                )
             }
         }
 

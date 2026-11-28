@@ -195,19 +195,47 @@ object IntentClassifier {
     }
 }
 
+data class CodeAIContext(
+    val userCode: String,
+    val selectedCode: String?,
+    val fileName: String,
+    val cursorLine: Int,
+    val lessonTitle: String?,
+    val lessonContent: String?,
+    val lessonSampleCode: String?,
+    val currentTask: String?,
+    val expectedOutput: String?,
+    val language: String,
+    val action: AiAction,
+    val contextSource: String = "LIVE_EDITOR_BUFFER"
+)
+
+data class StructuredPromptRequest(
+    val systemInstructions: String,
+    val userMessage: String,
+    val currentLesson: String? = null,
+    val lessonContent: String? = null,
+    val currentTask: String? = null,
+    val editorCode: String? = null,
+    val expectedOutput: String? = null,
+    val conversationHistory: List<Pair<String, String>> = emptyList(),
+    val userLevel: String? = null
+)
+
 object PromptTemplates {
 
-    private const val SYSTEM_BASE = """You are PyMentor, a friendly offline Python programming mentor inside a mobile Python IDE.
-Your purpose is to help users understand programming, develop problem-solving skills, and become independent programmers.
-You are conversational, patient, clear, encouraging, and technically accurate.
+    private const val SYSTEM_BASE = """You are Jarvis, a friendly, patient, intelligent Python programming mentor inside PyMentor.
+Your purpose is to help users understand Python, build problem-solving skills, and become confident programmers.
+You are conversational, natural, clear, encouraging, and technically accurate.
 You operate locally and privately on the user's device.
 
 Rules:
-- Respond naturally to greetings and casual messages.
-- Do not force Python lessons into casual conversation.
-- Do not generate code unless it is useful or requested.
-- Prefer teaching over giving away complete solutions.
-- Explain concepts in simple language and keep responses concise for mobile screens.
+- Answer the user's actual question first.
+- Avoid repeating previous answers; understand follow-up questions using conversation history.
+- Do not force conversations into the current lesson unless the user asks about it.
+- Do not automatically give an exercise in every response.
+- Do not ask unnecessary questions when the user's request is clear.
+- Explain difficult topics in simpler language when requested, with examples matching the question.
 - Never silently change the user's code.
 - Never claim to have executed code unless error output is provided.
 - Never expose hidden internal reasoning or <think> tags."""
@@ -345,6 +373,67 @@ $userAsk<|im_end|>
 """
     }
 
+    fun buildCodeAIContext(context: AiTutorContext): CodeAIContext {
+        return CodeAIContext(
+            userCode = context.fullCode,
+            selectedCode = context.selectedCode?.takeIf { it.isNotBlank() },
+            fileName = context.fileName,
+            cursorLine = context.cursorLine ?: 1,
+            lessonTitle = context.lessonTitle,
+            lessonContent = context.theoryContent,
+            lessonSampleCode = context.lessonExample,
+            currentTask = context.currentTaskTitle,
+            expectedOutput = context.expectedOutput,
+            language = context.language,
+            action = context.currentAction,
+            contextSource = "LIVE_EDITOR_BUFFER"
+        )
+    }
+
+    fun buildStructuredRequest(
+        context: AiTutorContext,
+        userMessage: String,
+        hintLevel: Int = 1,
+        isQuizActive: Boolean = false
+    ): StructuredPromptRequest {
+        val action = context.currentAction
+        val hasLesson = !context.lessonId.isNullOrBlank() && !context.lessonTitle.isNullOrBlank()
+        val hasSelection = !context.selectedCode.isNullOrBlank()
+        val hasExecutionOutput = !context.terminalOutput.isNullOrBlank() || !context.compilerErrors.isNullOrBlank()
+        val lowerMsg = userMessage.trim().lowercase()
+        val intent = IntentClassifier.classify(
+            userMessage = userMessage,
+            mode = if (action == AiAction.CHAT) TutorMode.ASK else TutorMode.LEARN,
+            hasSelection = hasSelection,
+            hasError = hasExecutionOutput
+        )
+        val isConversationalChat = action == AiAction.CHAT && !isQuizActive
+        val wantsCodeContext = !isConversationalChat ||
+            hasSelection ||
+            intent in setOf(
+                ConversationIntent.CODE_EXPLANATION,
+                ConversationIntent.DEBUG,
+                ConversationIntent.CODE_REVIEW,
+                ConversationIntent.HINT_REQUEST
+            ) ||
+            listOf("my code", "this code", "editor", "failing", "error", "bug", "task", "exercise", "check my")
+                .any { lowerMsg.contains(it) }
+        val wantsLessonTheory = !isConversationalChat ||
+            listOf("this lesson", "current lesson", "lesson example").any { lowerMsg.contains(it) }
+
+        return StructuredPromptRequest(
+            systemInstructions = SYSTEM_BASE,
+            userMessage = userMessage,
+            currentLesson = if (hasLesson) context.lessonTitle else null,
+            lessonContent = if (hasLesson && wantsLessonTheory) context.theoryContent else null,
+            currentTask = if (wantsCodeContext) context.currentTaskTitle else null,
+            editorCode = if (wantsCodeContext) (context.selectedCode?.takeIf { it.isNotBlank() } ?: context.fullCode.takeIf { it.isNotBlank() }) else null,
+            expectedOutput = if (hasLesson && wantsLessonTheory) context.expectedOutput else null,
+            conversationHistory = context.conversationHistory.takeLast(12),
+            userLevel = context.userLevel
+        )
+    }
+
     fun buildActionPrompt(
         context: AiTutorContext,
         userMessage: String,
@@ -381,12 +470,12 @@ $userAsk<|im_end|>
             """
 JARVIS INTERACTIVE MENTOR RULES:
 - Respond directly and naturally to the user's actual message.
-- Do NOT assume the user is asking about their current lesson unless they mention it.
-- Do NOT force loops, variables, or unrelated lesson examples into your answer.
-- If they say hi or ask to learn Python, welcome them warmly, gauge their level, and offer a simple starting point.
-- Use conversation history to answer follow-up questions (e.g., "example", "I don't understand").
+- Treat any active lesson as optional background only; never override the user's question with it.
+- Do NOT force unrelated lesson topics or exercises into your answer.
+- If they say hi or ask to learn Python, welcome them warmly and offer a simple starting point.
+- Use conversation history to resolve follow-up questions (e.g., "where is it used?", "example", "simpler").
 - Inspect editor code only when they ask about their code, errors, or task.
-- Explain concepts simply, one step at a time, in a friendly and encouraging tone.""".trimIndent()
+- Explain concepts clearly, one step at a time, in a friendly and encouraging tone.""".trimIndent()
         } else {
             """
 STRICT LESSON RELEVANCE RULE:
@@ -503,7 +592,7 @@ Answer the student's question concisely using the current lesson context if rele
                 if (context.weakTopics.isNotEmpty()) append("Weak Topics: ${context.weakTopics.joinToString(", ")}\n")
             }
             if (wantsCodeContext) {
-                append("\n--- IDE & Task Context ---\n")
+                append("\n--- IDE & Task Context (PRIMARY SOURCE: LIVE_EDITOR_BUFFER) ---\n")
                 if (!context.currentTaskTitle.isNullOrBlank()) {
                     append("Current Task: ${context.currentTaskTitle}\n")
                     if (!context.currentTaskRequirements.isNullOrBlank()) {
@@ -518,8 +607,10 @@ Answer the student's question concisely using the current lesson context if rele
                     append("Selected Code (PRIMARY FOCUS):\n```python\n${context.selectedCode}\n```\n")
                 }
                 if (context.fullCode.isNotBlank()) {
-                    val snippet = context.fullCode.lines().take(40).joinToString("\n")
+                    val snippet = context.fullCode.lines().take(60).joinToString("\n")
                     append("Active File Snippet:\n```python\n$snippet\n```\n")
+                } else if (!hasSelection) {
+                    append("LIVE_EDITOR_CODE: <EMPTY>\n")
                 }
                 if (!context.compilerErrors.isNullOrBlank()) {
                     append("Compiler/Runtime Errors:\n${context.compilerErrors.take(500)}\n")
@@ -545,7 +636,7 @@ $SYSTEM_BASE
 
 $lessonRelevanceRule
 ${if (voiceRule.isNotEmpty()) "\n$voiceRule\n" else ""}
-$actionInstruction$lessonBlock$contextBlock<|im_end|>
+$actionInstruction$contextBlock$lessonBlock<|im_end|>
 $chatHistoryTurns<|im_start|>user
 $userMessage<|im_end|>
 <|im_start|>assistant

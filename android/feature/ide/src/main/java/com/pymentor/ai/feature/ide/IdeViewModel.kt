@@ -152,6 +152,18 @@ class IdeViewModel(
         }
     }
 
+    fun getCurrentEditorCode(): String = _uiState.value.activeFile?.content ?: ""
+
+    fun getCurrentSelectedCode(): String = _uiState.value.selectedText
+
+    fun getCurrentFileName(): String = _uiState.value.activeFile?.name ?: "main.py"
+
+    fun getCurrentCursorLine(): Int = _uiState.value.cursorLineNumber
+
+    fun getCurrentTerminalOutput(): String = _uiState.value.terminalOutput
+
+    fun getCurrentExitCode(): Int? = _uiState.value.exitCode
+
     fun flushPendingSave() {
         autosaveJob?.cancel()
         val file = _uiState.value.activeFile ?: return

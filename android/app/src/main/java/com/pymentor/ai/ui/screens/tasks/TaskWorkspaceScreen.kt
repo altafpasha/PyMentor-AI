@@ -761,6 +761,8 @@ private fun CollapsibleTaskInfoCard(
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(com.pymentor.ai.ui.components.LocalFloatingBottomNavHeight.current))
         }
     }
 }
@@ -1126,6 +1128,8 @@ private fun CollapsibleTaskTutorCard(
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(com.pymentor.ai.ui.components.LocalFloatingBottomNavHeight.current))
         }
     }
 }

@@ -169,7 +169,12 @@ fun CurriculumScreen(
         modifier = modifier
             .fillMaxSize()
             .background(PyBackground),
-        contentPadding = PaddingValues(14.dp),
+        contentPadding = PaddingValues(
+            start = 14.dp,
+            top = 14.dp,
+            end = 14.dp,
+            bottom = 14.dp + com.pymentor.ai.ui.components.LocalFloatingBottomNavHeight.current
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Header
@@ -383,6 +388,7 @@ private fun ModuleLessonsView(
         Spacer(modifier = Modifier.height(10.dp))
 
         LazyColumn(
+            contentPadding = PaddingValues(bottom = com.pymentor.ai.ui.components.LocalFloatingBottomNavHeight.current),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.weight(1f)
         ) {

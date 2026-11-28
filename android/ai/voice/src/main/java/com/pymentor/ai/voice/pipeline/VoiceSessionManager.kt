@@ -140,6 +140,11 @@ class VoiceSessionManager(
 
     fun startListening() {
         Log.d(TAG, "startListening requested (state=${_uiState.value.voiceState}, muted=${_uiState.value.isMuted})")
+        if (_uiState.value.voiceState == VoiceState.INITIALIZING ||
+            _uiState.value.voiceState == VoiceState.LISTENING
+        ) {
+            return
+        }
         if (_uiState.value.isMuted) {
             _uiState.value = _uiState.value.copy(errorMessage = "Microphone is muted. Unmute to talk.")
             return

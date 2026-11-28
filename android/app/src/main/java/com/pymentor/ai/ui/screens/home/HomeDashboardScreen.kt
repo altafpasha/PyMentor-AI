@@ -161,7 +161,7 @@ fun HomeDashboardScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(8.dp + com.pymentor.ai.ui.components.LocalFloatingBottomNavHeight.current))
     }
 }
 

@@ -459,7 +459,12 @@ fun TutorChatScreen(
                 .fillMaxWidth()
                 .background(PyBackgroundSecondary)
                 .border(1.dp, PySurfaceBorderSubtle)
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+                .padding(
+                    start = 10.dp,
+                    top = 7.dp,
+                    end = 10.dp,
+                    bottom = 7.dp + com.pymentor.ai.ui.components.LocalFloatingBottomNavHeight.current
+                ),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
