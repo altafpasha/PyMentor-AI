@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import com.pymentor.ai.core.model.CurriculumLevel
 import com.pymentor.ai.core.model.Lesson
 import com.pymentor.ai.core.model.TaskChallenge
+import com.pymentor.ai.feature.tasks.TaskProgressionManager
 import com.pymentor.ai.ui.components.*
 import com.pymentor.ai.ui.theme.*
 
@@ -66,8 +67,11 @@ fun CurriculumScreen(
     modifier: Modifier = Modifier
 ) {
     val allLessons = remember(levels) { levels.flatMap { it.lessons } }
+    val allTasks = remember(levels) { levels.flatMap { it.tasks } }
     var localLevelId by remember { mutableStateOf<Int?>(null) }
     var localLessonId by remember { mutableStateOf<String?>(null) }
+    var showCourseCompletion by remember { mutableStateOf(false) }
+    var lockNotice by remember { mutableStateOf<String?>(null) }
     val effectiveLevelId = if (onSelectLevelId != null) selectedLevelId else localLevelId
     val effectiveLessonId = if (onSelectLessonId != null) selectedLessonId else localLessonId
     val setActiveLevel: (CurriculumLevel?) -> Unit = { lvl ->
@@ -82,17 +86,53 @@ fun CurriculumScreen(
     val activeLesson = allLessons.firstOrNull { it.id == effectiveLessonId }
     var activeInitialStep by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(requestedLessonId, requestedStepIndex) {
+    val tryOpenLesson: (Lesson, Int) -> Unit = { target, stepIdx ->
+        if (TaskProgressionManager.isLessonUnlocked(target.id, levels, completedLessonIds)) {
+            lockNotice = null
+            showCourseCompletion = false
+            activeInitialStep = stepIdx.coerceIn(0, LessonStep.values().lastIndex)
+            setActiveLesson(target)
+            setActiveLevel(levels.firstOrNull { lvl -> lvl.lessons.any { it.id == target.id } })
+            onOpenLesson(target)
+        } else {
+            val prereq = TaskProgressionManager.getPrerequisiteLesson(target.id, levels)
+            lockNotice = if (prereq != null) {
+                "Complete \"${prereq.title}\" first to unlock \"${target.title}\"."
+            } else {
+                "Complete the previous lesson first to unlock \"${target.title}\"."
+            }
+        }
+    }
+
+    LaunchedEffect(requestedLessonId, requestedStepIndex, completedLessonIds) {
         if (requestedLessonId != null) {
             val target = allLessons.firstOrNull { it.id == requestedLessonId }
             if (target != null) {
-                setActiveLesson(target)
-                setActiveLevel(levels.firstOrNull { lvl -> lvl.lessons.any { it.id == target.id } })
-                activeInitialStep = requestedStepIndex.coerceIn(0, LessonStep.values().lastIndex)
-                onOpenLesson(target)
+                tryOpenLesson(target, requestedStepIndex)
             }
             onConsumeRequestedLesson()
         }
+    }
+
+    if (showCourseCompletion) {
+        CourseCompletionView(
+            totalLessons = allLessons.size,
+            completedLessons = completedLessonIds.size,
+            totalXp = totalXp,
+            onReviewModules = {
+                showCourseCompletion = false
+                setActiveLesson(null)
+                setActiveLevel(null)
+            },
+            onOpenTasks = {
+                showCourseCompletion = false
+                val unlockedTask = allTasks.firstOrNull {
+                    TaskProgressionManager.isTaskUnlocked(it.id, allTasks, completedTaskIds, levels, completedLessonIds)
+                }
+                if (unlockedTask != null) onTryTask?.invoke(unlockedTask)
+            }
+        )
+        return
     }
 
     val selectedLesson = activeLesson
@@ -100,9 +140,10 @@ fun CurriculumScreen(
         selectedLesson != null && lvl.lessons.any { it.id == selectedLesson.id }
     }
 
-    if (selectedLesson != null && parentLevel != null) {
-        val currentIdx = allLessons.indexOfFirst { it.id == selectedLesson.id }
-        val nextLesson = if (currentIdx != -1) allLessons.getOrNull(currentIdx + 1) else null
+    if (selectedLesson != null && parentLevel != null &&
+        TaskProgressionManager.isLessonUnlocked(selectedLesson.id, levels, completedLessonIds)
+    ) {
+        val nextLesson = TaskProgressionManager.getNextLesson(selectedLesson.id, levels)
         val initialStep = if (selectedLesson.id == currentLessonId) {
             maxOf(activeInitialStep, currentLessonStep).coerceIn(0, LessonStep.values().lastIndex)
         } else {
@@ -120,7 +161,9 @@ fun CurriculumScreen(
             onQuizAnswered = { isCorrect -> onQuizAnswered(parentLevel, isCorrect) },
             onTryCodeInIde = { onTryCodeInIde(selectedLesson, parentLevel) },
             onOpenModuleTask = {
-                val task = parentLevel.tasks.firstOrNull()
+                val task = parentLevel.tasks.firstOrNull { t ->
+                    TaskProgressionManager.isTaskUnlocked(t.id, allTasks, completedTaskIds, levels, completedLessonIds)
+                } ?: parentLevel.tasks.firstOrNull()
                 if (task != null) {
                     onTryTask?.invoke(task)
                 }
@@ -128,12 +171,14 @@ fun CurriculumScreen(
             onCompleteLesson = { onCompleteLesson(selectedLesson, nextLesson) },
             onNextLesson = {
                 if (nextLesson != null) {
-                    onOpenLesson(nextLesson)
                     activeInitialStep = 0
                     setActiveLesson(nextLesson)
                     setActiveLevel(levels.firstOrNull { lvl -> lvl.lessons.any { it.id == nextLesson.id } })
+                    onOpenLesson(nextLesson)
                 } else {
                     setActiveLesson(null)
+                    setActiveLevel(null)
+                    showCourseCompletion = true
                 }
             }
         )
@@ -144,15 +189,26 @@ fun CurriculumScreen(
     if (selectedLevel != null) {
         ModuleLessonsView(
             level = selectedLevel,
+            allLevels = levels,
+            allTasks = allTasks,
             completedLessonIds = completedLessonIds,
             completedTaskIds = completedTaskIds,
+            lockNotice = lockNotice,
+            onDismissLockNotice = { lockNotice = null },
             onBack = { setActiveLevel(null) },
-            onSelectLesson = { lesson ->
-                onOpenLesson(lesson)
-                setActiveLesson(lesson)
-            },
+            onSelectLesson = { lesson -> tryOpenLesson(lesson, 0) },
             onTryTask = { task ->
-                onTryTask?.invoke(task)
+                if (TaskProgressionManager.isTaskUnlocked(task.id, allTasks, completedTaskIds, levels, completedLessonIds)) {
+                    lockNotice = null
+                    onTryTask?.invoke(task)
+                } else {
+                    val prereq = selectedLevel.lessons.firstOrNull()?.let { TaskProgressionManager.getPrerequisiteLesson(it.id, levels) }
+                    lockNotice = if (prereq != null) {
+                        "Complete \"${prereq.title}\" and previous tasks to unlock ${task.id}."
+                    } else {
+                        "Complete previous lessons and tasks to unlock ${task.id}."
+                    }
+                }
             }
         )
         return
@@ -161,9 +217,11 @@ fun CurriculumScreen(
     val totalLessons = allLessons.size.coerceAtLeast(1)
     val completedCount = completedLessonIds.size.coerceAtMost(totalLessons)
     val hasStarted = completedCount > 0 || currentLessonId != "L01"
-    val resumeLesson = allLessons.firstOrNull { it.id == currentLessonId }
-        ?: allLessons.firstOrNull { it.id !in completedLessonIds }
-        ?: allLessons.firstOrNull()
+    val resumeLesson = allLessons.firstOrNull {
+        it.id == currentLessonId && TaskProgressionManager.isLessonUnlocked(it.id, levels, completedLessonIds)
+    } ?: allLessons.firstOrNull {
+        it.id !in completedLessonIds && TaskProgressionManager.isLessonUnlocked(it.id, levels, completedLessonIds)
+    } ?: allLessons.firstOrNull()
 
     LazyColumn(
         modifier = modifier
@@ -251,10 +309,7 @@ fun CurriculumScreen(
                 if (resumeLesson != null) {
                     PyButton(
                         text = if (hasStarted) "Continue Learning" else "Start Learning",
-                        onClick = {
-                            onOpenLesson(resumeLesson)
-                            setActiveLesson(resumeLesson)
-                        },
+                        onClick = { tryOpenLesson(resumeLesson, 0) },
                         icon = Icons.Default.PlayArrow,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -270,10 +325,7 @@ fun CurriculumScreen(
                     sectionNumber = "02",
                     sectionTitle = "RECOMMENDED NEXT",
                     statusDotColor = PySoftAmber,
-                    onClick = {
-                        onOpenLesson(recLesson)
-                        setActiveLesson(recLesson)
-                    }
+                    onClick = { tryOpenLesson(recLesson, 0) }
                 ) {
                     Text(
                         text = recLesson.title,
@@ -305,6 +357,7 @@ fun CurriculumScreen(
             val modLessons = level.lessons
             val modDone = modLessons.count { it.id in completedLessonIds }
             val isCompleted = modLessons.isNotEmpty() && modDone == modLessons.size
+            val isModuleUnlocked = TaskProgressionManager.isModuleUnlocked(level, levels, completedLessonIds)
             val tierColor = when (level.difficultyTier) {
                 "Intermediate" -> PyStatusInfo
                 "Advanced" -> PySoftAmber
@@ -313,7 +366,11 @@ fun CurriculumScreen(
             InstrumentCard(
                 sectionNumber = level.level.toString().padStart(2, '0'),
                 sectionTitle = "${level.difficultyTier.uppercase()} · $modDone/${modLessons.size} LESSONS",
-                statusDotColor = if (isCompleted) PyStatusSuccess else tierColor,
+                statusDotColor = when {
+                    isCompleted -> PyStatusSuccess
+                    !isModuleUnlocked -> PyTextMuted
+                    else -> tierColor
+                },
                 onClick = {
                     onSelectLevel(level.level)
                     setActiveLevel(level)
@@ -328,7 +385,7 @@ fun CurriculumScreen(
                         Text(
                             text = level.title,
                             style = PyTypography.titleMedium,
-                            color = PyTextPrimary
+                            color = if (isModuleUnlocked) PyTextPrimary else PyTextSecondary
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
@@ -343,8 +400,15 @@ fun CurriculumScreen(
                     if (isCompleted) {
                         PyBadge(text = "COMPLETED", color = PyStatusSuccess)
                         Spacer(modifier = Modifier.width(4.dp))
+                    } else if (!isModuleUnlocked) {
+                        PyBadge(text = "LOCKED", color = PyTextMuted)
+                        Spacer(modifier = Modifier.width(4.dp))
                     }
-                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = PyTextMuted)
+                    Icon(
+                        if (!isModuleUnlocked) Icons.Default.Lock else Icons.Default.ChevronRight,
+                        contentDescription = null,
+                        tint = PyTextMuted
+                    )
                 }
             }
         }
@@ -354,8 +418,12 @@ fun CurriculumScreen(
 @Composable
 private fun ModuleLessonsView(
     level: CurriculumLevel,
+    allLevels: List<CurriculumLevel>,
+    allTasks: List<TaskChallenge>,
     completedLessonIds: Set<String>,
     completedTaskIds: Set<String>,
+    lockNotice: String? = null,
+    onDismissLockNotice: () -> Unit = {},
     onBack: () -> Unit,
     onSelectLesson: (Lesson) -> Unit,
     onTryTask: (TaskChallenge) -> Unit
@@ -385,6 +453,36 @@ private fun ModuleLessonsView(
             }
         }
 
+        if (!lockNotice.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(PyCardElevated)
+                    .border(1.dp, PySoftAmber.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Default.Lock, contentDescription = null, tint = PySoftAmber, modifier = Modifier.size(16.dp))
+                Text(
+                    text = lockNotice,
+                    style = PyTypography.bodySmall,
+                    color = PyTextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = "Dismiss",
+                    tint = PyTextMuted,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clickable { onDismissLockNotice() }
+                )
+            }
+        }
+
         Spacer(modifier = Modifier.height(10.dp))
 
         LazyColumn(
@@ -394,12 +492,22 @@ private fun ModuleLessonsView(
         ) {
             items(level.lessons, key = { it.id }) { lesson ->
                 val done = lesson.id in completedLessonIds
+                val unlocked = TaskProgressionManager.isLessonUnlocked(lesson.id, allLevels, completedLessonIds)
+                val prereq = if (!unlocked) TaskProgressionManager.getPrerequisiteLesson(lesson.id, allLevels) else null
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(PyCardBackground)
-                        .border(1.dp, if (done) PyStatusSuccess.copy(alpha = 0.5f) else PySurfaceBorder, RoundedCornerShape(10.dp))
+                        .background(if (unlocked) PyCardBackground else PyBackgroundSecondary)
+                        .border(
+                            1.dp,
+                            when {
+                                done -> PyStatusSuccess.copy(alpha = 0.5f)
+                                !unlocked -> PySurfaceBorderSubtle
+                                else -> PySurfaceBorder
+                            },
+                            RoundedCornerShape(10.dp)
+                        )
                         .clickable { onSelectLesson(lesson) }
                         .padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -409,22 +517,30 @@ private fun ModuleLessonsView(
                         Text(
                             text = lesson.title,
                             style = PyTypography.titleMedium,
-                            color = PyTextPrimary
+                            color = if (unlocked) PyTextPrimary else PyTextMuted
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = lesson.content,
+                            text = if (prereq != null) "Locked · Complete \"${prereq.title}\" to unlock" else lesson.content,
                             style = PyTypography.bodyMedium,
-                            color = PyTextSecondary,
+                            color = if (unlocked) PyTextSecondary else PyTextMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Icon(
-                        if (done) Icons.Default.CheckCircle else Icons.Default.ChevronRight,
-                        contentDescription = null,
-                        tint = if (done) PyStatusSuccess else PyTextMuted
+                        when {
+                            done -> Icons.Default.CheckCircle
+                            !unlocked -> Icons.Default.Lock
+                            else -> Icons.Default.ChevronRight
+                        },
+                        contentDescription = if (!unlocked) "Locked" else null,
+                        tint = when {
+                            done -> PyStatusSuccess
+                            !unlocked -> PyTextMuted
+                            else -> PyTextMuted
+                        }
                     )
                 }
             }
@@ -440,12 +556,19 @@ private fun ModuleLessonsView(
                 }
                 items(level.tasks, key = { it.id }) { task ->
                     val done = task.id in completedTaskIds
+                    val taskUnlocked = TaskProgressionManager.isTaskUnlocked(
+                        task.id,
+                        allTasks,
+                        completedTaskIds,
+                        allLevels,
+                        completedLessonIds
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(PyCardElevated)
-                            .border(1.dp, PySurfaceBorder, RoundedCornerShape(10.dp))
+                            .background(if (taskUnlocked) PyCardElevated else PyBackgroundSecondary)
+                            .border(1.dp, if (taskUnlocked) PySurfaceBorder else PySurfaceBorderSubtle, RoundedCornerShape(10.dp))
                             .clickable { onTryTask(task) }
                             .padding(12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -457,17 +580,25 @@ private fun ModuleLessonsView(
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (done) PyStatusSuccess else PySignalOrange
+                                color = when {
+                                    done -> PyStatusSuccess
+                                    !taskUnlocked -> PyTextMuted
+                                    else -> PySignalOrange
+                                }
                             )
                             Text(
-                                text = task.instructions,
+                                text = if (taskUnlocked) task.instructions else "Locked · Complete prerequisite lessons & tasks first",
                                 style = PyTypography.bodyMedium,
-                                color = PyTextSecondary,
+                                color = if (taskUnlocked) PyTextSecondary else PyTextMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        PyBadge(text = "${task.xp} XP", color = PySoftAmber)
+                        if (!taskUnlocked) {
+                            Icon(Icons.Default.Lock, contentDescription = "Locked", tint = PyTextMuted, modifier = Modifier.size(16.dp))
+                        } else {
+                            PyBadge(text = "${task.xp} XP", color = PySoftAmber)
+                        }
                     }
                 }
             }
@@ -492,18 +623,17 @@ private fun InteractiveLessonFlow(
     onNextLesson: () -> Unit
 ) {
     val steps = LessonStep.values()
-    var step by remember(lesson.id, initialStepIndex) {
+    var step by remember(lesson.id) {
         mutableStateOf(steps.getOrElse(initialStepIndex.coerceIn(0, steps.lastIndex)) { LessonStep.CONCEPT })
     }
     var showMistakes by remember(lesson.id) { mutableStateOf(false) }
     var selectedQuizOption by remember(lesson.id) { mutableStateOf<Int?>(null) }
     var quizReported by remember(lesson.id) { mutableStateOf(false) }
+    var practiceCompleted by remember(lesson.id) { mutableStateOf(isCompleted) }
+    var validationMessage by remember(lesson.id, step) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(step, lesson.id) {
         onStepChanged(step.ordinal)
-        if (step == LessonStep.COMPLETE && !isCompleted) {
-            onCompleteLesson()
-        }
     }
 
     BackHandler(enabled = true) { onBack() }
@@ -512,7 +642,12 @@ private fun InteractiveLessonFlow(
         modifier = Modifier
             .fillMaxSize()
             .background(PyBackground)
-            .padding(14.dp)
+            .padding(
+                start = 14.dp,
+                top = 14.dp,
+                end = 14.dp,
+                bottom = 14.dp + com.pymentor.ai.ui.components.LocalFloatingBottomNavHeight.current
+            )
     ) {
         // Header
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -741,7 +876,11 @@ private fun InteractiveLessonFlow(
                         Spacer(modifier = Modifier.height(12.dp))
                         PyButton(
                             text = "Try This Code in IDE",
-                            onClick = onTryCodeInIde,
+                            onClick = {
+                                practiceCompleted = true
+                                validationMessage = null
+                                onTryCodeInIde()
+                            },
                             icon = Icons.Default.Code,
                             isPrimary = false,
                             modifier = Modifier.fillMaxWidth()
@@ -750,9 +889,45 @@ private fun InteractiveLessonFlow(
                             Spacer(modifier = Modifier.height(8.dp))
                             PyButton(
                                 text = "Open Coding Task",
-                                onClick = onOpenModuleTask,
+                                onClick = {
+                                    practiceCompleted = true
+                                    validationMessage = null
+                                    onOpenModuleTask()
+                                },
                                 icon = Icons.Default.Check,
+                                isPrimary = false,
                                 modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (practiceCompleted) PyStatusSuccess.copy(alpha = 0.14f) else PyCardElevated)
+                                .border(
+                                    1.dp,
+                                    if (practiceCompleted) PyStatusSuccess else PySurfaceBorder,
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .clickable {
+                                    practiceCompleted = !practiceCompleted
+                                    validationMessage = null
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                if (practiceCompleted) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                contentDescription = null,
+                                tint = if (practiceCompleted) PyStatusSuccess else PyTextMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (practiceCompleted) "Practice completed" else "Mark practice as done",
+                                style = PyTypography.bodyMedium,
+                                color = if (practiceCompleted) PyStatusSuccess else PyTextPrimary
                             )
                         }
                     }
@@ -779,48 +954,91 @@ private fun InteractiveLessonFlow(
                                 fontSize = 11.sp,
                                 color = PySoftAmber
                             )
+                        } else {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "FINAL LESSON COMPLETED — TAP FINISH COURSE",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                color = PyStatusSuccess
+                            )
                         }
                     }
                 }
             }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
+        if (!validationMessage.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = validationMessage!!,
+                style = PyTypography.labelSmall,
+                color = PySoftAmber
+            )
         }
 
         Spacer(modifier = Modifier.height(10.dp))
 
         // Step Navigation Footer
+        val hasQuiz = lesson.quizQuestion.isNotBlank() && lesson.quizOptions.isNotEmpty()
+        val quizSatisfied = isCompleted || !hasQuiz || selectedQuizOption == lesson.quizAnswerIndex
+        val practiceSatisfied = isCompleted || practiceCompleted
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            val steps = LessonStep.values()
             val idx = steps.indexOf(step)
             if (idx > 0) {
                 PyButton(
                     text = "Previous",
-                    onClick = { step = steps[idx - 1] },
+                    onClick = {
+                        validationMessage = null
+                        step = steps[idx - 1]
+                    },
                     isPrimary = false
                 )
             } else {
                 Spacer(modifier = Modifier.width(1.dp))
             }
 
-            when {
-                step == LessonStep.PRACTICE -> {
+            when (step) {
+                LessonStep.PRACTICE -> {
                     PyButton(
                         text = "Complete Lesson",
                         onClick = {
-                            onCompleteLesson()
-                            step = LessonStep.COMPLETE
+                            if (practiceSatisfied) {
+                                validationMessage = null
+                                onCompleteLesson()
+                                step = LessonStep.COMPLETE
+                            } else {
+                                validationMessage = "Practice in the IDE/Task or mark practice as done before completing."
+                            }
                         },
                         icon = Icons.Default.Check
                     )
                 }
-                step == LessonStep.COMPLETE -> {
+                LessonStep.COMPLETE -> {
                     PyButton(
-                        text = if (nextLesson != null) "Next Lesson" else "Finish Module",
+                        text = if (nextLesson != null) "Next Lesson" else "Finish Course",
                         onClick = {
-                            onCompleteLesson()
+                            validationMessage = null
                             onNextLesson()
+                        },
+                        icon = Icons.Default.PlayArrow
+                    )
+                }
+                LessonStep.UNDERSTAND -> {
+                    PyButton(
+                        text = "Next",
+                        onClick = {
+                            if (quizSatisfied) {
+                                validationMessage = null
+                                step = steps[idx + 1]
+                            } else {
+                                validationMessage = "Select the correct knowledge check answer to continue."
+                            }
                         },
                         icon = Icons.Default.PlayArrow
                     )
@@ -828,11 +1046,71 @@ private fun InteractiveLessonFlow(
                 else -> {
                     PyButton(
                         text = "Next",
-                        onClick = { step = steps[idx + 1] },
+                        onClick = {
+                            validationMessage = null
+                            step = steps[idx + 1]
+                        },
                         icon = Icons.Default.PlayArrow
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CourseCompletionView(
+    totalLessons: Int,
+    completedLessons: Int,
+    totalXp: Int,
+    onReviewModules: () -> Unit,
+    onOpenTasks: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(PyBackground)
+            .padding(
+                start = 18.dp,
+                top = 24.dp,
+                end = 18.dp,
+                bottom = 18.dp + com.pymentor.ai.ui.components.LocalFloatingBottomNavHeight.current
+            ),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            imageVector = Icons.Default.WorkspacePremium,
+            contentDescription = "Course Completed",
+            tint = PySignalOrange,
+            modifier = Modifier.size(64.dp)
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+            text = "COURSE COMPLETED!",
+            style = PyTypography.headlineMedium,
+            color = PyStatusSuccess
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "You completed $completedLessons of $totalLessons Python lessons and earned $totalXp XP.",
+            style = PyTypography.bodyLarge,
+            color = PyTextPrimary
+        )
+        Spacer(modifier = Modifier.height(20.dp))
+        PyButton(
+            text = "Review Modules",
+            onClick = onReviewModules,
+            icon = Icons.Default.School,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        PyButton(
+            text = "Practice Coding Tasks",
+            onClick = onOpenTasks,
+            icon = Icons.Default.Code,
+            isPrimary = false,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }

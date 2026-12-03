@@ -670,7 +670,14 @@ fun MainAppScaffold() {
     }
 
     val switchToTask: (TaskChallenge) -> Unit = { target ->
-        if (target.id != activeTask.id) {
+        val canOpen = TaskProgressionManager.isTaskUnlocked(
+            target.id,
+            allTasks,
+            completedTaskIds,
+            curriculumLevels,
+            completedLessonIds
+        )
+        if (canOpen && target.id != activeTask.id) {
             val prevTask = activeTask
             val prevCode = taskCode
             scope.launch {
@@ -725,7 +732,15 @@ fun MainAppScaffold() {
             completedTaskIds = allTaskProgress.filter { it.isCompleted }.map { it.taskId }.toSet()
 
             val restoredTask = prefs.activeTaskId?.let { id -> allTasks.firstOrNull { it.id == id } }
-                ?.takeIf { TaskProgressionManager.isTaskUnlocked(it.id, allTasks, completedTaskIds) }
+                ?.takeIf {
+                    TaskProgressionManager.isTaskUnlocked(
+                        it.id,
+                        allTasks,
+                        completedTaskIds,
+                        curriculumLevels,
+                        completedLessonIds
+                    )
+                }
                 ?: allTasks.first()
             activeTask = restoredTask
 
@@ -1016,9 +1031,23 @@ fun MainAppScaffold() {
                             levels = curriculumLevels,
                             allTasks = allTasks,
                             isTaskUnlocked = { task ->
-                                TaskProgressionManager.isTaskUnlocked(task.id, allTasks, completedTaskIds)
+                                TaskProgressionManager.isTaskUnlocked(
+                                    task.id,
+                                    allTasks,
+                                    completedTaskIds,
+                                    curriculumLevels,
+                                    completedLessonIds
+                                )
                             }
-                        )?.let { switchToTask(it) }
+                        )?.takeIf {
+                            TaskProgressionManager.isTaskUnlocked(
+                                it.id,
+                                allTasks,
+                                completedTaskIds,
+                                curriculumLevels,
+                                completedLessonIds
+                            )
+                        }?.let { switchToTask(it) }
                     }
                 }
                 navController.navigate(route) {
@@ -1315,10 +1344,12 @@ fun MainAppScaffold() {
                             onSelectLevelId = { learnSelectedLevelId = it },
                             onSelectLessonId = { learnSelectedLessonId = it },
                             onOpenLesson = { lesson ->
-                                currentLessonId = lesson.id
-                                activeLesson = lesson
-                                activeModule = curriculumLevels.firstOrNull { lvl -> lvl.lessons.any { it.id == lesson.id } }
-                                scope.launch(Dispatchers.IO) { prefsStore.setCurrentLessonId(lesson.id) }
+                                if (TaskProgressionManager.isLessonUnlocked(lesson.id, curriculumLevels, completedLessonIds)) {
+                                    currentLessonId = lesson.id
+                                    activeLesson = lesson
+                                    activeModule = curriculumLevels.firstOrNull { lvl -> lvl.lessons.any { it.id == lesson.id } }
+                                    scope.launch(Dispatchers.IO) { prefsStore.setCurrentLessonId(lesson.id) }
+                                }
                             },
                             onStepChanged = { lesson, stepIdx ->
                                 if (lesson.id == currentLessonId) {
@@ -1351,12 +1382,6 @@ fun MainAppScaffold() {
                                 val parentMod = curriculumLevels.firstOrNull { lvl -> lvl.lessons.any { it.id == lesson.id } }
                                 val updatedCompleted = completedLessonIds + lesson.id
                                 completedLessonIds = updatedCompleted
-                                if (nextLesson != null) {
-                                    currentLessonId = nextLesson.id
-                                    currentLessonStep = 0
-                                    activeLesson = nextLesson
-                                    activeModule = curriculumLevels.firstOrNull { lvl -> lvl.lessons.any { it.id == nextLesson.id } }
-                                }
                                 scope.launch {
                                     val updatedStats = withContext(Dispatchers.IO) {
                                         prefsStore.markLessonCompleted(lesson.id, nextLesson?.id)
@@ -1372,40 +1397,55 @@ fun MainAppScaffold() {
                                     }
                                     totalXp = updatedStats.totalXp
                                     streakDays = updatedStats.currentStreak.coerceAtLeast(1)
-                                    if (prefs.proactiveSuggestions) {
-                                        val tip = "Nice work finishing ${lesson.title}! Ready to try a quick challenge?"
-                                        proactiveMessage = tip
-                                        tutorOrchestrator.setProactiveSuggestion(tip)
-                                    }
                                 }
                             },
                             onTryCodeInIde = { lesson, level ->
-                                currentLessonId = lesson.id
-                                activeLesson = lesson
-                                activeModule = level
-                                scope.launch(Dispatchers.IO) { prefsStore.setCurrentLessonId(lesson.id) }
-                                if (lesson.codeExample.isNotBlank()) {
-                                    ideViewModel.updateCode(LessonSyncHelper.buildIdeStarterForLesson(lesson))
+                                if (TaskProgressionManager.isLessonUnlocked(lesson.id, curriculumLevels, completedLessonIds)) {
+                                    currentLessonId = lesson.id
+                                    activeLesson = lesson
+                                    activeModule = level
+                                    scope.launch(Dispatchers.IO) { prefsStore.setCurrentLessonId(lesson.id) }
+                                    if (lesson.codeExample.isNotBlank()) {
+                                        ideViewModel.updateCode(LessonSyncHelper.buildIdeStarterForLesson(lesson))
+                                    }
+                                    navigateTo(Screen.IDE.route)
                                 }
-                                navigateTo(Screen.IDE.route)
                             },
                             onTryTask = { targetTask ->
-                                val unlocked = TaskProgressionManager.isTaskUnlocked(targetTask.id, allTasks, completedTaskIds)
-                                val target = if (unlocked) targetTask else allTasks.firstOrNull {
-                                    TaskProgressionManager.isTaskUnlocked(it.id, allTasks, completedTaskIds) && it.id !in completedTaskIds
-                                } ?: allTasks.first()
-                                switchToTask(target)
-                                navigateTo(Screen.Tasks.route)
+                                val unlocked = TaskProgressionManager.isTaskUnlocked(
+                                    targetTask.id,
+                                    allTasks,
+                                    completedTaskIds,
+                                    curriculumLevels,
+                                    completedLessonIds
+                                )
+                                if (unlocked) {
+                                    switchToTask(targetTask)
+                                    navigateTo(Screen.Tasks.route)
+                                }
                             }
                         )
                     }
                     composable(Screen.Tasks.route) {
-                        val progressionItems = remember(allTasks, completedTaskIds) {
-                            TaskProgressionManager.buildProgressionList(allTasks, completedTaskIds)
+                        val progressionItems = remember(allTasks, completedTaskIds, completedLessonIds) {
+                            TaskProgressionManager.buildProgressionList(
+                                allTasks = allTasks,
+                                completedTaskIds = completedTaskIds,
+                                levels = curriculumLevels,
+                                completedLessonIds = completedLessonIds
+                            )
                         }
-                        val nextUnlocked = remember(activeTask, completedTaskIds) {
+                        val nextUnlocked = remember(activeTask, completedTaskIds, completedLessonIds) {
                             if (activeTask.id in completedTaskIds) {
-                                TaskProgressionManager.getNextTask(activeTask.id, allTasks)
+                                TaskProgressionManager.getNextTask(activeTask.id, allTasks)?.takeIf { next ->
+                                    TaskProgressionManager.isTaskUnlocked(
+                                        next.id,
+                                        allTasks,
+                                        completedTaskIds,
+                                        curriculumLevels,
+                                        completedLessonIds
+                                    )
+                                }
                             } else null
                         }
                         TaskWorkspaceScreen(

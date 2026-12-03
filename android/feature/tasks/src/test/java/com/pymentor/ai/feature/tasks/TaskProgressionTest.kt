@@ -56,13 +56,78 @@ class TaskProgressionTest {
         val second = TaskProgressionManager.getRecommendedLesson(levels, setOf("L01"))
         assertEquals("L02", second!!.first.id)
 
-        // Struggled with loops -> recommends loops review
+        // Struggled with loops after unlocking module -> recommends loops review
+        val upToL15 = OfflineCurriculum.allLessons.takeWhile { it.id != "L16" }.map { it.id }.toSet()
         val weak = TaskProgressionManager.getRecommendedLesson(
             levels,
-            setOf("L01", "L02"),
+            upToL15,
             failedTopics = mapOf("loops" to 3)
         )
         assertEquals("L16", weak!!.first.id)
         assertTrue(weak.second.contains("3 failed attempts"))
+    }
+
+    @Test
+    fun `sequential lesson progression unlocks one lesson at a time and keeps completed lessons accessible`() {
+        val levels = OfflineCurriculum.levels
+        val allLessons = OfflineCurriculum.allLessons
+
+        // 1. First lesson unlocked by default; subsequent lessons locked
+        assertTrue(TaskProgressionManager.isLessonUnlocked("L01", levels, emptySet()))
+        assertFalse(TaskProgressionManager.isLessonUnlocked("L02", levels, emptySet()))
+        assertFalse(TaskProgressionManager.isLessonUnlocked("L16", levels, emptySet()))
+
+        // 2. Completing L01 unlocks L02, keeps L01 accessible, leaves L03 locked
+        val afterL01 = setOf("L01")
+        assertTrue(TaskProgressionManager.isLessonUnlocked("L01", levels, afterL01))
+        assertTrue(TaskProgressionManager.isLessonUnlocked("L02", levels, afterL01))
+        assertFalse(TaskProgressionManager.isLessonUnlocked("L03", levels, afterL01))
+        assertEquals("L02", TaskProgressionManager.getNextLesson("L01", levels)?.id)
+        assertEquals("L01", TaskProgressionManager.getPrerequisiteLesson("L02", levels)?.id)
+
+        // 3. Final lesson has no next lesson (triggers course completion)
+        val lastLesson = allLessons.last()
+        assertNull(TaskProgressionManager.getNextLesson(lastLesson.id, levels))
+    }
+
+    @Test
+    fun `tasks belonging to locked lessons cannot be started until prerequisite lessons are completed`() {
+        val levels = OfflineCurriculum.levels
+        val tasks = OfflineCurriculum.allTasks
+        val module2Task = levels[1].tasks.first()
+
+        // Even if module 1 tasks are marked completed, module 2 task remains locked until module 2's first lesson is unlocked
+        val module1TaskIds = levels[0].tasks.map { it.id }.toSet()
+        assertFalse(
+            TaskProgressionManager.isTaskUnlocked(
+                taskId = module2Task.id,
+                allTasks = tasks,
+                completedTaskIds = module1TaskIds,
+                levels = levels,
+                completedLessonIds = emptySet()
+            )
+        )
+
+        val progression = TaskProgressionManager.buildProgressionList(
+            allTasks = tasks,
+            completedTaskIds = module1TaskIds,
+            levels = levels,
+            completedLessonIds = emptySet()
+        )
+        val mod2Item = progression.first { it.task.id == module2Task.id }
+        assertEquals(TaskUnlockStatus.LOCKED, mod2Item.status)
+        assertNotNull(mod2Item.lockReason)
+
+        // Once all lessons of module 1 are completed, module 2's first lesson and its task unlock
+        val module1LessonIds = levels[0].lessons.map { it.id }.toSet()
+        assertTrue(
+            TaskProgressionManager.isTaskUnlocked(
+                taskId = module2Task.id,
+                allTasks = tasks,
+                completedTaskIds = module1TaskIds,
+                levels = levels,
+                completedLessonIds = module1LessonIds
+            )
+        )
     }
 }

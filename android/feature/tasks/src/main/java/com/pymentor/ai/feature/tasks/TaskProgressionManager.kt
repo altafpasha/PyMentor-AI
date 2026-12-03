@@ -12,22 +12,81 @@ enum class TaskUnlockStatus {
 
 data class TaskProgressionItem(
     val task: TaskChallenge,
-    val status: TaskUnlockStatus
+    val status: TaskUnlockStatus,
+    val lockReason: String? = null
 )
 
 object TaskProgressionManager {
 
+    fun isLessonUnlocked(
+        lessonId: String,
+        levels: List<CurriculumLevel>,
+        completedLessonIds: Set<String>
+    ): Boolean {
+        val allLessons = levels.flatMap { it.lessons }
+        val index = allLessons.indexOfFirst { it.id == lessonId }
+        if (index == -1) return false
+        if (index == 0) return true
+        if (lessonId in completedLessonIds) return true
+        return allLessons[index - 1].id in completedLessonIds
+    }
+
+    fun getPrerequisiteLesson(
+        lessonId: String,
+        levels: List<CurriculumLevel>
+    ): Lesson? {
+        val allLessons = levels.flatMap { it.lessons }
+        val index = allLessons.indexOfFirst { it.id == lessonId }
+        if (index <= 0) return null
+        return allLessons[index - 1]
+    }
+
+    fun getNextLesson(
+        currentLessonId: String,
+        levels: List<CurriculumLevel>
+    ): Lesson? {
+        val allLessons = levels.flatMap { it.lessons }
+        val index = allLessons.indexOfFirst { it.id == currentLessonId }
+        if (index == -1) return null
+        return allLessons.getOrNull(index + 1)
+    }
+
+    fun isModuleUnlocked(
+        level: CurriculumLevel,
+        levels: List<CurriculumLevel>,
+        completedLessonIds: Set<String>
+    ): Boolean {
+        val firstLesson = level.lessons.firstOrNull() ?: return true
+        if (level.lessons.any { it.id in completedLessonIds }) return true
+        return isLessonUnlocked(firstLesson.id, levels, completedLessonIds)
+    }
+
     fun buildProgressionList(
         allTasks: List<TaskChallenge>,
-        completedTaskIds: Set<String>
+        completedTaskIds: Set<String>,
+        levels: List<CurriculumLevel> = emptyList(),
+        completedLessonIds: Set<String> = emptySet()
     ): List<TaskProgressionItem> {
         return allTasks.mapIndexed { index, task ->
+            val owningLevel = levels.firstOrNull { lvl -> lvl.tasks.any { it.id == task.id } }
+            val moduleUnlocked = owningLevel == null || isModuleUnlocked(owningLevel, levels, completedLessonIds)
+            val prevTaskDone = index == 0 || allTasks[index - 1].id in completedTaskIds
+
             val status = when {
                 task.id in completedTaskIds -> TaskUnlockStatus.COMPLETED
-                index == 0 || allTasks[index - 1].id in completedTaskIds -> TaskUnlockStatus.UNLOCKED
+                moduleUnlocked && prevTaskDone -> TaskUnlockStatus.UNLOCKED
                 else -> TaskUnlockStatus.LOCKED
             }
-            TaskProgressionItem(task = task, status = status)
+            val lockReason = when {
+                status != TaskUnlockStatus.LOCKED -> null
+                !moduleUnlocked && owningLevel != null -> {
+                    val prereq = owningLevel.lessons.firstOrNull()?.let { getPrerequisiteLesson(it.id, levels) }
+                    if (prereq != null) "Complete \"${prereq.title}\" in Learn to unlock" else "Complete previous module lessons to unlock"
+                }
+                index > 0 -> "Complete ${allTasks[index - 1].id} to unlock"
+                else -> null
+            }
+            TaskProgressionItem(task = task, status = status, lockReason = lockReason)
         }
     }
 
@@ -40,6 +99,23 @@ object TaskProgressionManager {
         if (index == -1) return false
         if (index == 0) return true
         return taskId in completedTaskIds || allTasks[index - 1].id in completedTaskIds
+    }
+
+    fun isTaskUnlocked(
+        taskId: String,
+        allTasks: List<TaskChallenge>,
+        completedTaskIds: Set<String>,
+        levels: List<CurriculumLevel>,
+        completedLessonIds: Set<String>
+    ): Boolean {
+        val index = allTasks.indexOfFirst { it.id == taskId }
+        if (index == -1) return false
+        if (taskId in completedTaskIds) return true
+        val owningLevel = levels.firstOrNull { lvl -> lvl.tasks.any { it.id == taskId } }
+        val moduleUnlocked = owningLevel == null || isModuleUnlocked(owningLevel, levels, completedLessonIds)
+        if (!moduleUnlocked) return false
+        if (index == 0) return true
+        return allTasks[index - 1].id in completedTaskIds
     }
 
     fun getNextTask(
@@ -67,7 +143,7 @@ object TaskProgressionManager {
         if (weakTopic != null) {
             val weakLevel = levels.firstOrNull { it.topic == weakTopic }
             val reviewLesson = weakLevel?.lessons?.firstOrNull()
-            if (reviewLesson != null) {
+            if (reviewLesson != null && isLessonUnlocked(reviewLesson.id, levels, completedLessonIds)) {
                 return reviewLesson to "Practice ${weakLevel.title.lowercase()} again — you had ${failedTopics[weakTopic]} failed attempts."
             }
         }

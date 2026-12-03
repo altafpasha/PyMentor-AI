@@ -176,6 +176,7 @@ fun TaskWorkspaceScreen(
             }
             // Task Progression Strip (shows completed, unlocked, and locked tasks)
             if (progressionItems.isNotEmpty() && !isImeVisible) {
+                var lockedNotice by remember { mutableStateOf<String?>(null) }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -197,7 +198,14 @@ fun TaskWorkspaceScreen(
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(if (isCurrent) PyCardElevated else PyCardBackground)
                                 .border(1.dp, borderColor, RoundedCornerShape(6.dp))
-                                .clickable(enabled = !isLocked) { onSelectTask(item.task) }
+                                .clickable {
+                                    if (isLocked) {
+                                        lockedNotice = item.lockReason ?: "Complete the previous lesson and task to unlock ${item.task.id}."
+                                    } else {
+                                        lockedNotice = null
+                                        onSelectTask(item.task)
+                                    }
+                                }
                                 .padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -221,6 +229,14 @@ fun TaskWorkspaceScreen(
                             }
                         }
                     }
+                }
+                if (lockedNotice != null) {
+                    Text(
+                        text = lockedNotice!!,
+                        style = PyTypography.labelSmall,
+                        color = PySoftAmber,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
                 }
             }
 
