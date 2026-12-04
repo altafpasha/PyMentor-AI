@@ -80,7 +80,10 @@ fun ModelManagerScreen(
                 )
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            LazyColumn(
+                contentPadding = PaddingValues(bottom = com.pymentor.ai.ui.components.LocalFloatingBottomNavHeight.current),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 items(activeDownloads.values.toList(), key = { it.modelId }) { download ->
                     DownloadProgressCard(
                         download = download,

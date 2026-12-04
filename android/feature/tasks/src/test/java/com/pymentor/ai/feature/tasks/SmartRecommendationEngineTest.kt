@@ -63,12 +63,13 @@ class SmartRecommendationEngineTest {
     @Test
     fun weakTopicWithRepeatedFailuresTriggersReview() {
         val weakTopic = levels[1].topic
+        val module1Completed = levels[0].lessons.map { it.id }.toSet()
         val rec = SmartRecommendationEngine.recommendNext(
             levels = levels,
             allTasks = tasks,
-            completedLessonIds = setOf("L01"),
+            completedLessonIds = module1Completed,
             completedTaskIds = emptySet(),
-            currentLessonId = "L01",
+            currentLessonId = levels[0].lessons.last().id,
             activeTaskId = tasks.first().id,
             activeTaskHasAttempts = false,
             weakTopics = listOf(TopicWeakness(topic = weakTopic, failures = 3, attempts = 4))

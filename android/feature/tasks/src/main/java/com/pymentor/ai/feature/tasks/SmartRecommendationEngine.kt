@@ -83,7 +83,7 @@ object SmartRecommendationEngine {
         if (weakest != null) {
             val weakLevel = levels.firstOrNull { it.topic.equals(weakest.topic, ignoreCase = true) }
             val reviewLesson = weakLevel?.lessons?.firstOrNull()
-            if (reviewLesson != null) {
+            if (reviewLesson != null && TaskProgressionManager.isLessonUnlocked(reviewLesson.id, levels, completedLessonIds)) {
                 return LearningRecommendation(
                     title = "Practice ${weakLevel.title}",
                     reason = "You had ${weakest.failures} missed attempts in ${weakest.topic}. A quick review will lock it in.",
@@ -94,24 +94,10 @@ object SmartRecommendationEngine {
             }
         }
 
-        // 4. Complete an in-progress daily mission
-        if (!unfinishedMissionTitle.isNullOrBlank() && !unfinishedMissionType.isNullOrBlank()) {
-            val missionTarget = when (unfinishedMissionType) {
-                "COMPLETE_LESSON", "COMPLETE_QUIZ", "REVIEW_WEAK_TOPIC" -> RecommendationTarget.LEARN_LESSON
-                "COMPLETE_TASKS" -> RecommendationTarget.TASKS
-                "RUN_IDE" -> RecommendationTarget.IDE
-                else -> RecommendationTarget.AI_MENTOR
-            }
-            return LearningRecommendation(
-                title = unfinishedMissionTitle,
-                reason = "Complete today's mission to earn bonus XP and keep your streak going.",
-                actionLabel = "Go to Mission",
-                target = missionTarget
-            )
+        // 4. Next uncompleted unlocked lesson (prioritized over generic AI missions)
+        val nextLesson = allLessons.firstOrNull {
+            it.id !in completedLessonIds && TaskProgressionManager.isLessonUnlocked(it.id, levels, completedLessonIds)
         }
-
-        // 5. Next uncompleted lesson
-        val nextLesson = allLessons.firstOrNull { it.id !in completedLessonIds }
         if (nextLesson != null) {
             val parent = levels.firstOrNull { l -> l.lessons.any { it.id == nextLesson.id } }
             val reason = if (completedLessonIds.isEmpty()) {
@@ -128,9 +114,32 @@ object SmartRecommendationEngine {
             )
         }
 
+        // 5. Complete an in-progress daily mission
+        if (!unfinishedMissionTitle.isNullOrBlank() && !unfinishedMissionType.isNullOrBlank()) {
+            val missionTarget = when (unfinishedMissionType) {
+                "COMPLETE_LESSON", "COMPLETE_QUIZ", "REVIEW_WEAK_TOPIC" -> RecommendationTarget.LEARN_LESSON
+                "COMPLETE_TASKS" -> RecommendationTarget.TASKS
+                "RUN_IDE" -> RecommendationTarget.IDE
+                "AI_QUERY" -> RecommendationTarget.AI_MENTOR
+                else -> RecommendationTarget.LEARN_LESSON
+            }
+            return LearningRecommendation(
+                title = unfinishedMissionTitle,
+                reason = "Complete today's mission to earn bonus XP and keep your streak going.",
+                actionLabel = "Go to Mission",
+                target = missionTarget
+            )
+        }
+
         // 6. Next unlocked coding challenge
         val nextTask = allTasks.firstOrNull {
-            it.id !in completedTaskIds && TaskProgressionManager.isTaskUnlocked(it.id, allTasks, completedTaskIds)
+            it.id !in completedTaskIds && TaskProgressionManager.isTaskUnlocked(
+                it.id,
+                allTasks,
+                completedTaskIds,
+                levels,
+                completedLessonIds
+            )
         }
         if (nextTask != null) {
             return LearningRecommendation(

@@ -61,6 +61,9 @@ import com.pymentor.ai.feature.ide.IdeViewModel
 import com.pymentor.ai.feature.ide.OpenFile
 import com.pymentor.ai.feature.projects.ProjectItem
 import com.pymentor.ai.feature.projects.ProjectManager
+import com.pymentor.ai.feature.tasks.LearningProgressCoordinator
+import com.pymentor.ai.feature.tasks.LearningProgressPersistence
+import com.pymentor.ai.feature.tasks.LessonCompletionResult
 import com.pymentor.ai.feature.tasks.RecommendationTarget
 import com.pymentor.ai.feature.tasks.SmartRecommendationEngine
 import com.pymentor.ai.feature.tasks.TaskProgressionManager
@@ -277,14 +280,35 @@ fun MainAppScaffold() {
         }
     }
 
-    // Persistent curriculum & task state
+    // Persistent curriculum & task state (backed by single LearningProgressCoordinator)
     val curriculumLevels = remember { OfflineCurriculum.levels }
     val allTasks = remember { OfflineCurriculum.allTasks }
+    val progressCoordinator = remember {
+        LearningProgressCoordinator(
+            levels = curriculumLevels,
+            allTasks = allTasks,
+            persistence = object : LearningProgressPersistence {
+                override suspend fun saveCurrentLesson(lessonId: String, stepIndex: Int) {
+                    prefsStore.setCurrentLessonStep(lessonId, stepIndex)
+                }
+
+                override suspend fun saveLessonCompleted(lessonId: String, nextLessonId: String?) {
+                    prefsStore.markLessonCompleted(lessonId, nextLessonId)
+                }
+
+                override suspend fun saveActiveTask(taskId: String) {
+                    prefsStore.setActiveTaskId(taskId)
+                }
+            }
+        )
+    }
+    val progressState by progressCoordinator.state.collectAsState()
+    val completedLessonIds = progressState.completedLessonIds
+    val completedTaskIds = progressState.completedTaskIds
+    val currentLessonId = progressState.currentLessonId
+    val currentLessonStep = progressState.currentLessonStep
+
     var activeTask by remember { mutableStateOf(allTasks.first()) }
-    var completedTaskIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var completedLessonIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var currentLessonId by remember { mutableStateOf("L01") }
-    var currentLessonStep by remember { mutableIntStateOf(0) }
     var requestedLessonId by remember { mutableStateOf<String?>(null) }
     var requestedStepIndex by remember { mutableIntStateOf(0) }
     var activeLesson by remember { mutableStateOf<Lesson?>(null) }
@@ -683,7 +707,7 @@ fun MainAppScaffold() {
             scope.launch {
                 withContext(Dispatchers.IO) {
                     progressRepo.saveTaskCodeDraft(prevTask.id, prevTask.title, prevCode)
-                    prefsStore.setActiveTaskId(target.id)
+                    progressCoordinator.selectTask(target.id)
                     val savedTarget = database.taskProgressDao().getTaskProgress(target.id)
                     withContext(Dispatchers.Main) {
                         activeTask = target
@@ -722,26 +746,22 @@ fun MainAppScaffold() {
             totalXp = stats.totalXp
             tasksCompletedCount = stats.completedTasksCount
             streakDays = stats.currentStreak.coerceAtLeast(1)
-            completedLessonIds = prefs.completedLessonIds
-            currentLessonId = prefs.currentLessonId
-            currentLessonStep = prefs.currentLessonStep
-            activeLesson = OfflineCurriculum.allLessons.firstOrNull { it.id == prefs.currentLessonId }
-            activeModule = curriculumLevels.firstOrNull { lvl -> lvl.lessons.any { it.id == prefs.currentLessonId } }
 
             val allTaskProgress = database.taskProgressDao().getAllTaskProgress()
-            completedTaskIds = allTaskProgress.filter { it.isCompleted }.map { it.taskId }.toSet()
+            val restoredCompletedTaskIds = allTaskProgress.filter { it.isCompleted }.map { it.taskId }.toSet()
 
-            val restoredTask = prefs.activeTaskId?.let { id -> allTasks.firstOrNull { it.id == id } }
-                ?.takeIf {
-                    TaskProgressionManager.isTaskUnlocked(
-                        it.id,
-                        allTasks,
-                        completedTaskIds,
-                        curriculumLevels,
-                        completedLessonIds
-                    )
-                }
-                ?: allTasks.first()
+            progressCoordinator.restore(
+                completedLessonIds = prefs.completedLessonIds,
+                currentLessonId = prefs.currentLessonId,
+                currentLessonStep = prefs.currentLessonStep,
+                completedTaskIds = restoredCompletedTaskIds,
+                activeTaskId = prefs.activeTaskId,
+                accountId = prefs.userName.ifBlank { "default" }
+            )
+            val restored = progressCoordinator.state.value
+            activeLesson = OfflineCurriculum.allLessons.firstOrNull { it.id == restored.currentLessonId }
+            activeModule = curriculumLevels.firstOrNull { lvl -> lvl.lessons.any { it.id == restored.currentLessonId } }
+            val restoredTask = allTasks.firstOrNull { it.id == restored.currentTaskId } ?: allTasks.first()
             activeTask = restoredTask
 
             // Restore Task progress & code
@@ -1188,7 +1208,7 @@ fun MainAppScaffold() {
                                     }
                                     MissionTypes.COMPLETE_TASKS -> navigateTo(Screen.Tasks.route)
                                     MissionTypes.RUN_IDE -> navigateTo(Screen.IDE.route)
-                                    else -> navigateTo(Screen.AI.route)
+                                    else -> navigateTo(Screen.Learn.route)
                                 }
                             },
                             onOpenAiVoice = {
@@ -1345,18 +1365,16 @@ fun MainAppScaffold() {
                             onSelectLessonId = { learnSelectedLessonId = it },
                             onOpenLesson = { lesson ->
                                 if (TaskProgressionManager.isLessonUnlocked(lesson.id, curriculumLevels, completedLessonIds)) {
-                                    currentLessonId = lesson.id
                                     activeLesson = lesson
                                     activeModule = curriculumLevels.firstOrNull { lvl -> lvl.lessons.any { it.id == lesson.id } }
-                                    scope.launch(Dispatchers.IO) { prefsStore.setCurrentLessonId(lesson.id) }
+                                    scope.launch {
+                                        progressCoordinator.openLesson(lesson.id)
+                                    }
                                 }
                             },
                             onStepChanged = { lesson, stepIdx ->
-                                if (lesson.id == currentLessonId) {
-                                    currentLessonStep = stepIdx
-                                    scope.launch(Dispatchers.IO) {
-                                        prefsStore.setCurrentLessonStep(lesson.id, stepIdx)
-                                    }
+                                scope.launch {
+                                    progressCoordinator.setLessonStep(lesson.id, stepIdx)
                                 }
                             },
                             onQuizAnswered = { level, isCorrect ->
@@ -1380,31 +1398,35 @@ fun MainAppScaffold() {
                             },
                             onCompleteLesson = { lesson, nextLesson ->
                                 val parentMod = curriculumLevels.firstOrNull { lvl -> lvl.lessons.any { it.id == lesson.id } }
-                                val updatedCompleted = completedLessonIds + lesson.id
-                                completedLessonIds = updatedCompleted
                                 scope.launch {
-                                    val updatedStats = withContext(Dispatchers.IO) {
-                                        prefsStore.markLessonCompleted(lesson.id, nextLesson?.id)
-                                        val stats = progressRepo.recordLessonCompleted(updatedCompleted.size)
-                                        val (missions, act) = missionRepo.onLessonCompleted(parentMod?.topic ?: "basics")
-                                        val mastery = missionRepo.getAllTopicMastery()
-                                        withContext(Dispatchers.Main) {
-                                            dailyMissions = missions
-                                            todayActivity = act
-                                            topicMasteryList = mastery
+                                    val res = progressCoordinator.completeLesson(
+                                        lessonId = lesson.id,
+                                        quizPassed = true,
+                                        practiceCompleted = true
+                                    )
+                                    if (res is LessonCompletionResult.Completed) {
+                                        val updatedCompletedCount = progressCoordinator.state.value.completedLessonIds.size
+                                        val updatedStats = withContext(Dispatchers.IO) {
+                                            val stats = progressRepo.recordLessonCompleted(updatedCompletedCount)
+                                            val (missions, act) = missionRepo.onLessonCompleted(parentMod?.topic ?: "basics")
+                                            val mastery = missionRepo.getAllTopicMastery()
+                                            withContext(Dispatchers.Main) {
+                                                dailyMissions = missions
+                                                todayActivity = act
+                                                topicMasteryList = mastery
+                                            }
+                                            stats
                                         }
-                                        stats
+                                        totalXp = updatedStats.totalXp
+                                        streakDays = updatedStats.currentStreak.coerceAtLeast(1)
                                     }
-                                    totalXp = updatedStats.totalXp
-                                    streakDays = updatedStats.currentStreak.coerceAtLeast(1)
                                 }
                             },
                             onTryCodeInIde = { lesson, level ->
                                 if (TaskProgressionManager.isLessonUnlocked(lesson.id, curriculumLevels, completedLessonIds)) {
-                                    currentLessonId = lesson.id
                                     activeLesson = lesson
                                     activeModule = level
-                                    scope.launch(Dispatchers.IO) { prefsStore.setCurrentLessonId(lesson.id) }
+                                    scope.launch { progressCoordinator.openLesson(lesson.id) }
                                     if (lesson.codeExample.isNotBlank()) {
                                         ideViewModel.updateCode(LessonSyncHelper.buildIdeStarterForLesson(lesson))
                                     }
@@ -1459,7 +1481,7 @@ fun MainAppScaffold() {
                                     val result = taskRunner.evaluateTask(activeTask, taskCode, workspace)
                                     taskResult = result
                                     if (result.isPassed) {
-                                        completedTaskIds = completedTaskIds + activeTask.id
+                                        progressCoordinator.recordTaskCompletion(activeTask.id, true)
                                     }
                                     val prevXp = totalXp
                                     val updatedStats = withContext(Dispatchers.IO) {
@@ -1719,10 +1741,11 @@ fun MainAppScaffold() {
                                         missionRepo.resetAllProgress()
                                         database.taskProgressDao().clearAll()
                                     }
-                                    completedLessonIds = emptySet()
-                                    completedTaskIds = emptySet()
-                                    currentLessonId = "L01"
-                                    currentLessonStep = 0
+                                    progressCoordinator.resetProgress()
+                                    activeLesson = OfflineCurriculum.allLessons.firstOrNull()
+                                    activeModule = curriculumLevels.firstOrNull()
+                                    learnSelectedLevelId = null
+                                    learnSelectedLessonId = null
                                     totalXp = 0
                                     tasksCompletedCount = 0
                                     streakDays = 1

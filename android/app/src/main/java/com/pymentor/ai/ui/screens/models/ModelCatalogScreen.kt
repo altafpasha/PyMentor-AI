@@ -52,7 +52,10 @@ fun ModelCatalogScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(
+            contentPadding = PaddingValues(bottom = com.pymentor.ai.ui.components.LocalFloatingBottomNavHeight.current),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             items(recommendations, key = { it.model.id }) { rec ->
                 val progress = downloadProgressMap[rec.model.id]
                 val isInstalled = installedModelIds.contains(rec.model.id) ||

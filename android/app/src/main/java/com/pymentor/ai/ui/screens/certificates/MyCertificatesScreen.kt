@@ -92,7 +92,8 @@ fun MyCertificatesScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(horizontal = 14.dp),
+            contentPadding = PaddingValues(top = 14.dp, bottom = 14.dp + com.pymentor.ai.ui.components.LocalFloatingBottomNavHeight.current),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (studentName.isBlank()) {

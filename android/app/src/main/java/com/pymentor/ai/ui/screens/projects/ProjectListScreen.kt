@@ -81,7 +81,10 @@ fun ProjectListScreen(
                 )
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            LazyColumn(
+                contentPadding = PaddingValues(bottom = com.pymentor.ai.ui.components.LocalFloatingBottomNavHeight.current),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 items(projects, key = { it.metadata.id }) { item ->
                     ProjectCard(
                         item = item,
