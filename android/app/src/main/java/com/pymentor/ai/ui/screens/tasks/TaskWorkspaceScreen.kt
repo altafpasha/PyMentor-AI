@@ -84,6 +84,8 @@ fun TaskWorkspaceScreen(
     onOpenModels: () -> Unit = {},
     activeLessonLabel: String? = null,
     onOpenActiveLesson: (() -> Unit)? = null,
+    nextLessonLabel: String? = null,
+    onContinueToNextLesson: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isPassed = evaluationResult?.isPassed == true
@@ -174,9 +176,81 @@ fun TaskWorkspaceScreen(
                     }
                 }
             }
-            // Task Progression Strip (shows completed, unlocked, and locked tasks)
+            // Task Progress Indicator + Previous / Next Navigation
             if (progressionItems.isNotEmpty() && !isImeVisible) {
-                var lockedNotice by remember { mutableStateOf<String?>(null) }
+                var lockedNotice by remember(task.id) { mutableStateOf<String?>(null) }
+                val currentIdx = progressionItems.indexOfFirst { it.task.id == task.id }.coerceAtLeast(0)
+                val completedCount = progressionItems.count { it.status == TaskUnlockStatus.COMPLETED }
+                val prevItem = progressionItems.getOrNull(currentIdx - 1)
+                val nextItem = progressionItems.getOrNull(currentIdx + 1)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "TASK ${currentIdx + 1} OF ${progressionItems.size} · $completedCount COMPLETED",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PyTextSecondary
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (prevItem != null) {
+                            Text(
+                                text = "← PREV",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PyAccentText,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(PyCardBackground)
+                                    .border(1.dp, PySurfaceBorder, RoundedCornerShape(4.dp))
+                                    .clickable {
+                                        lockedNotice = null
+                                        onSelectTask(prevItem.task)
+                                    }
+                                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                        if (nextItem != null) {
+                            val nextLocked = nextItem.status == TaskUnlockStatus.LOCKED
+                            Text(
+                                text = if (nextLocked) "NEXT 🔒" else "NEXT →",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (nextLocked) PyTextMuted else PyAccentText,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(PyCardBackground)
+                                    .border(1.dp, PySurfaceBorder, RoundedCornerShape(4.dp))
+                                    .clickable {
+                                        if (nextLocked) {
+                                            lockedNotice = nextItem.lockReason
+                                                ?: "Complete the current lesson and task to unlock ${nextItem.task.id}."
+                                        } else {
+                                            lockedNotice = null
+                                            onSelectTask(nextItem.task)
+                                        }
+                                    }
+                                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+                LinearProgressIndicator(
+                    progress = { (completedCount.toFloat() / progressionItems.size.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = PySignalOrange,
+                    trackColor = PySurfaceBorderSubtle
+                )
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -523,25 +597,66 @@ fun TaskWorkspaceScreen(
                                 }
                             }
                         }
-                        if (evaluationResult.isPassed && nextUnlockedTask != null) {
+                        if (evaluationResult.isPassed && (onContinueToNextLesson != null || nextUnlockedTask != null)) {
                             Spacer(modifier = Modifier.height(6.dp))
                             Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(PySignalOrange)
-                                    .clickable { onNextTask() }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "NEXT TASK: ${nextUnlockedTask.id}",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = PyOnAccent
-                                )
-                                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = PyOnAccent, modifier = Modifier.size(14.dp))
+                                if (onContinueToNextLesson != null && !nextLessonLabel.isNullOrBlank()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(PySignalOrange)
+                                            .clickable { onContinueToNextLesson() }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = nextLessonLabel,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = PyOnAccent,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Icon(Icons.Default.PlayArrow, contentDescription = null, tint = PyOnAccent, modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                                if (nextUnlockedTask != null) {
+                                    val usePrimary = onContinueToNextLesson == null || nextLessonLabel.isNullOrBlank()
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(if (usePrimary) PySignalOrange else PyCardElevated)
+                                            .border(
+                                                1.dp,
+                                                if (usePrimary) PySignalOrange else PySurfaceBorder,
+                                                RoundedCornerShape(6.dp)
+                                            )
+                                            .clickable { onNextTask() }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "NEXT TASK: ${nextUnlockedTask.id}",
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (usePrimary) PyOnAccent else PyTextPrimary
+                                        )
+                                        Icon(
+                                            Icons.Default.PlayArrow,
+                                            contentDescription = null,
+                                            tint = if (usePrimary) PyOnAccent else PyTextPrimary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -573,7 +688,12 @@ fun TaskWorkspaceScreen(
                     .fillMaxWidth()
                     .background(PyBackgroundSecondary)
                     .border(1.dp, PySurfaceBorderSubtle)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(
+                        start = 12.dp,
+                        top = 8.dp,
+                        end = 12.dp,
+                        bottom = 8.dp + com.pymentor.ai.ui.components.LocalFloatingBottomNavHeight.current
+                    ),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -719,30 +839,28 @@ private fun CollapsibleTaskInfoCard(
                     .padding(top = 4.dp, bottom = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = task.title.uppercase(),
-                        style = PyTypography.titleMedium,
-                        color = PyTextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PyBadge(text = "XP: ${task.xp}", color = PySoftAmber)
-                        PyBadge(text = task.difficulty.uppercase(), color = PyStatusInfo)
-                    }
-                }
                 Text(
-                    text = "STATUS: ${if (isPassed) "COMPLETED" else "NOT COMPLETED"}",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
-                    color = if (isPassed) PyStatusSuccess else PyTextMuted
+                    text = task.title,
+                    style = PyTypography.titleMedium.copy(lineHeight = 22.sp),
+                    fontWeight = FontWeight.Bold,
+                    color = PyTextPrimary,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth()
                 )
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    PyBadge(text = "XP: ${task.xp}", color = PySoftAmber)
+                    PyBadge(text = task.difficulty.uppercase(), color = PyStatusInfo)
+                    PyBadge(
+                        text = if (isPassed) "COMPLETED" else "NOT COMPLETED",
+                        color = if (isPassed) PyStatusSuccess else PyTextMuted
+                    )
+                }
                 Text(
                     text = task.instructions,
                     style = PyTypography.bodyMedium,
@@ -777,8 +895,6 @@ private fun CollapsibleTaskInfoCard(
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(com.pymentor.ai.ui.components.LocalFloatingBottomNavHeight.current))
         }
     }
 }
@@ -1144,8 +1260,6 @@ private fun CollapsibleTaskTutorCard(
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(com.pymentor.ai.ui.components.LocalFloatingBottomNavHeight.current))
         }
     }
 }

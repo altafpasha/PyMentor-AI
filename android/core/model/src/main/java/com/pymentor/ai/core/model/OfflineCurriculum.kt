@@ -186,10 +186,23 @@ object OfflineCurriculum {
                     starterCode = "# Print Hello, PyMentor! below\n",
                     expectedOutput = "Hello, PyMentor!",
                     hints = listOf("Use print(\"Hello, PyMentor!\")"),
-                    xp = 10
+                    xp = 10,
+                    lessonId = "L01"
                 ),
                 TaskChallenge(
                     id = "TASK 002",
+                    title = "Offline Python Environment",
+                    topic = "fundamentals",
+                    difficulty = "Easy",
+                    instructions = "Use the built-in Python environment to print `Running PyMentor offline!`.",
+                    starterCode = "# Print Running PyMentor offline!\n",
+                    expectedOutput = "Running PyMentor offline!",
+                    hints = listOf("Use print(\"Running PyMentor offline!\")"),
+                    xp = 10,
+                    lessonId = "L02"
+                ),
+                TaskChallenge(
+                    id = "TASK 003",
                     title = "Variables & F-Strings",
                     topic = "fundamentals",
                     difficulty = "Easy",
@@ -197,10 +210,35 @@ object OfflineCurriculum {
                     starterCode = "name = \"Python\"\n# Print Learning Python using name\n",
                     expectedOutput = "Learning Python",
                     hints = listOf("Use print(f\"Learning {name}\")"),
-                    xp = 15
+                    xp = 15,
+                    lessonId = "L03"
                 ),
                 TaskChallenge(
-                    id = "TASK 003",
+                    id = "TASK 004",
+                    title = "Inspect Data Types",
+                    topic = "fundamentals",
+                    difficulty = "Easy",
+                    instructions = "Given `score = 42`, print `int` by checking `type(score).__name__`.",
+                    starterCode = "score = 42\n# Print the type name of score\n",
+                    expectedOutput = "int",
+                    hints = listOf("Use print(type(score).__name__)"),
+                    xp = 15,
+                    lessonId = "L04"
+                ),
+                TaskChallenge(
+                    id = "TASK 005",
+                    title = "String Uppercase",
+                    topic = "fundamentals",
+                    difficulty = "Easy",
+                    instructions = "Convert `word = \"pymentor\"` to uppercase and print `PYMENTOR`.",
+                    starterCode = "word = \"pymentor\"\n# Print word in uppercase\n",
+                    expectedOutput = "PYMENTOR",
+                    hints = listOf("Use print(word.upper())"),
+                    xp = 15,
+                    lessonId = "L05"
+                ),
+                TaskChallenge(
+                    id = "TASK 006",
                     title = "Sum Two Numbers",
                     topic = "fundamentals",
                     difficulty = "Easy",
@@ -208,7 +246,44 @@ object OfflineCurriculum {
                     starterCode = "a = 12\nb = 8\n# Print the sum\n",
                     expectedOutput = "20",
                     hints = listOf("Use print(a + b)"),
-                    xp = 15
+                    xp = 15,
+                    lessonId = "L06"
+                ),
+                TaskChallenge(
+                    id = "TASK 007",
+                    title = "Convert String to Int",
+                    topic = "fundamentals",
+                    difficulty = "Easy",
+                    instructions = "Convert `raw = \"25\"` to an integer, add `5`, and print `30`.",
+                    starterCode = "raw = \"25\"\n# Convert raw to int and add 5\n",
+                    expectedOutput = "30",
+                    hints = listOf("Use print(int(raw) + 5)"),
+                    xp = 15,
+                    lessonId = "L07"
+                ),
+                TaskChallenge(
+                    id = "TASK 008",
+                    title = "Simulated User Greeting",
+                    topic = "fundamentals",
+                    difficulty = "Easy",
+                    instructions = "Given `user_name = \"Alex\"` (simulating input), print `Welcome, Alex!`.",
+                    starterCode = "user_name = \"Alex\"\n# Print Welcome, Alex!\n",
+                    expectedOutput = "Welcome, Alex!",
+                    hints = listOf("Use print(f\"Welcome, {user_name}!\")"),
+                    xp = 15,
+                    lessonId = "L08"
+                ),
+                TaskChallenge(
+                    id = "TASK 009",
+                    title = "Modulo Remainder",
+                    topic = "fundamentals",
+                    difficulty = "Easy",
+                    instructions = "Compute the remainder of `17` divided by `5` using `%` and print `2`.",
+                    starterCode = "# Print 17 % 5\n",
+                    expectedOutput = "2",
+                    hints = listOf("Use print(17 % 5)"),
+                    xp = 15,
+                    lessonId = "L09"
                 )
             )
         ),
@@ -228,7 +303,43 @@ object OfflineCurriculum {
             ),
             tasks = listOf(
                 TaskChallenge(
-                    id = "TASK 004",
+                    id = "TASK 010",
+                    title = "Boolean Negation",
+                    topic = "decisions",
+                    difficulty = "Easy",
+                    instructions = "Print the result of `not False`.",
+                    starterCode = "# Print not False\n",
+                    expectedOutput = "True",
+                    hints = listOf("Use print(not False)"),
+                    xp = 15,
+                    lessonId = "L10"
+                ),
+                TaskChallenge(
+                    id = "TASK 011",
+                    title = "Comparison Check",
+                    topic = "decisions",
+                    difficulty = "Easy",
+                    instructions = "Check if `10 != 5` and print the boolean result.",
+                    starterCode = "# Print 10 != 5\n",
+                    expectedOutput = "True",
+                    hints = listOf("Use print(10 != 5)"),
+                    xp = 15,
+                    lessonId = "L11"
+                ),
+                TaskChallenge(
+                    id = "TASK 012",
+                    title = "If Statement Check",
+                    topic = "decisions",
+                    difficulty = "Easy",
+                    instructions = "Given `age = 21`, use `if` to print `Adult` when `age >= 18`.",
+                    starterCode = "age = 21\n# Write if statement below\n",
+                    expectedOutput = "Adult",
+                    hints = listOf("if age >= 18:\n    print(\"Adult\")"),
+                    xp = 20,
+                    lessonId = "L12"
+                ),
+                TaskChallenge(
+                    id = "TASK 013",
                     title = "Pass or Fail Check",
                     topic = "decisions",
                     difficulty = "Easy",
@@ -236,10 +347,11 @@ object OfflineCurriculum {
                     starterCode = "score = 85\n# Write if/else below\n",
                     expectedOutput = "Pass",
                     hints = listOf("Use if score >= 60: print(\"Pass\") else: print(\"Fail\")"),
-                    xp = 20
+                    xp = 20,
+                    lessonId = "L13"
                 ),
                 TaskChallenge(
-                    id = "TASK 005",
+                    id = "TASK 014",
                     title = "Grade Classifier",
                     topic = "decisions",
                     difficulty = "Medium",
@@ -247,7 +359,20 @@ object OfflineCurriculum {
                     starterCode = "marks = 92\n# Write if/elif/else below\n",
                     expectedOutput = "A",
                     hints = listOf("Start with if marks >= 90:"),
-                    xp = 25
+                    xp = 25,
+                    lessonId = "L14"
+                ),
+                TaskChallenge(
+                    id = "TASK 015",
+                    title = "Nested Access Check",
+                    topic = "decisions",
+                    difficulty = "Medium",
+                    instructions = "Given `logged_in = True` and `is_admin = True`, use nested `if` statements to print `Admin`.",
+                    starterCode = "logged_in = True\nis_admin = True\n# Write nested if below\n",
+                    expectedOutput = "Admin",
+                    hints = listOf("if logged_in:\n    if is_admin:\n        print(\"Admin\")"),
+                    xp = 25,
+                    lessonId = "L15"
                 )
             )
         ),
@@ -266,7 +391,31 @@ object OfflineCurriculum {
             ),
             tasks = listOf(
                 TaskChallenge(
-                    id = "TASK 006",
+                    id = "TASK 016",
+                    title = "For Loop Characters",
+                    topic = "loops",
+                    difficulty = "Easy",
+                    instructions = "Use a `for` loop to iterate over `\"AI\"` and print each character on its own line.",
+                    starterCode = "# Loop over \"AI\" and print each letter\n",
+                    expectedOutput = "A\nI",
+                    hints = listOf("for ch in \"AI\":\n    print(ch)"),
+                    xp = 20,
+                    lessonId = "L16"
+                ),
+                TaskChallenge(
+                    id = "TASK 017",
+                    title = "While Countdown",
+                    topic = "loops",
+                    difficulty = "Easy",
+                    instructions = "Use a `while` loop to count down from `3` to `1`, printing each number.",
+                    starterCode = "n = 3\n# Loop while n >= 1\n",
+                    expectedOutput = "3\n2\n1",
+                    hints = listOf("while n >= 1:\n    print(n)\n    n -= 1"),
+                    xp = 20,
+                    lessonId = "L17"
+                ),
+                TaskChallenge(
+                    id = "TASK 018",
                     title = "Loop Sum 1 to 5",
                     topic = "loops",
                     difficulty = "Medium",
@@ -274,18 +423,32 @@ object OfflineCurriculum {
                     starterCode = "total = 0\n# Add 1..5 to total and print total\n",
                     expectedOutput = "15",
                     hints = listOf("for i in range(1, 6): total += i"),
-                    xp = 25
+                    xp = 25,
+                    lessonId = "L18"
                 ),
                 TaskChallenge(
-                    id = "TASK 007",
+                    id = "TASK 019",
+                    title = "Stop Early with Break",
+                    topic = "loops",
+                    difficulty = "Medium",
+                    instructions = "Loop over `range(1, 10)`, `break` when `n == 3`, and print numbers before breaking (`1` and `2`).",
+                    starterCode = "# Print 1 and 2, break at 3\n",
+                    expectedOutput = "1\n2",
+                    hints = listOf("if n == 3: break"),
+                    xp = 25,
+                    lessonId = "L19"
+                ),
+                TaskChallenge(
+                    id = "TASK 020",
                     title = "Skip with Continue",
                     topic = "loops",
                     difficulty = "Medium",
-                    instructions = "Loop `range(1, 4)` and print numbers, skipping `2`, so output contains `1` and `3`.",
+                    instructions = "Loop `range(1, 4)` and print numbers, skipping `2`, so output is `1` and `3`.",
                     starterCode = "# Print 1 and 3 using continue\n",
-                    expectedOutput = "3",
+                    expectedOutput = "1\n3",
                     hints = listOf("if i == 2: continue"),
-                    xp = 25
+                    xp = 25,
+                    lessonId = "L20"
                 )
             )
         ),
@@ -305,18 +468,43 @@ object OfflineCurriculum {
             ),
             tasks = listOf(
                 TaskChallenge(
-                    id = "TASK 008",
-                    title = "List Append & Sum",
+                    id = "TASK 021",
+                    title = "List Indexing",
                     topic = "data_structures",
-                    difficulty = "Medium",
-                    instructions = "Start with `nums = [2, 4]`, append `6`, and print `sum(nums)` (`12`).",
-                    starterCode = "nums = [2, 4]\n# Append 6 and print sum(nums)\n",
-                    expectedOutput = "12",
-                    hints = listOf("nums.append(6)\nprint(sum(nums))"),
-                    xp = 30
+                    difficulty = "Easy",
+                    instructions = "Given `fruits = [\"apple\", \"banana\", \"cherry\"]`, print the first item.",
+                    starterCode = "fruits = [\"apple\", \"banana\", \"cherry\"]\n# Print the first item\n",
+                    expectedOutput = "apple",
+                    hints = listOf("Use print(fruits[0])"),
+                    xp = 20,
+                    lessonId = "L21"
                 ),
                 TaskChallenge(
-                    id = "TASK 009",
+                    id = "TASK 022",
+                    title = "Tuple Coordinates",
+                    topic = "data_structures",
+                    difficulty = "Easy",
+                    instructions = "Given `point = (7, 12)`, print the second coordinate (`12`).",
+                    starterCode = "point = (7, 12)\n# Print second coordinate\n",
+                    expectedOutput = "12",
+                    hints = listOf("Use print(point[1])"),
+                    xp = 20,
+                    lessonId = "L22"
+                ),
+                TaskChallenge(
+                    id = "TASK 023",
+                    title = "Unique Set Count",
+                    topic = "data_structures",
+                    difficulty = "Medium",
+                    instructions = "Convert `[1, 1, 2, 3, 3]` to a `set` and print its length (`3`).",
+                    starterCode = "nums = [1, 1, 2, 3, 3]\n# Print len(set(nums))\n",
+                    expectedOutput = "3",
+                    hints = listOf("Use print(len(set(nums)))"),
+                    xp = 25,
+                    lessonId = "L23"
+                ),
+                TaskChallenge(
+                    id = "TASK 024",
                     title = "Dictionary Lookup",
                     topic = "data_structures",
                     difficulty = "Medium",
@@ -324,7 +512,32 @@ object OfflineCurriculum {
                     starterCode = "cfg = {\"mode\": \"offline\"}\n# Print mode value\n",
                     expectedOutput = "offline",
                     hints = listOf("print(cfg[\"mode\"])"),
-                    xp = 30
+                    xp = 30,
+                    lessonId = "L24"
+                ),
+                TaskChallenge(
+                    id = "TASK 025",
+                    title = "List Append & Sum",
+                    topic = "data_structures",
+                    difficulty = "Medium",
+                    instructions = "Start with `nums = [2, 4]`, append `6`, and print `sum(nums)` (`12`).",
+                    starterCode = "nums = [2, 4]\n# Append 6 and print sum(nums)\n",
+                    expectedOutput = "12",
+                    hints = listOf("nums.append(6)\nprint(sum(nums))"),
+                    xp = 30,
+                    lessonId = "L25"
+                ),
+                TaskChallenge(
+                    id = "TASK 026",
+                    title = "Iterate & Double",
+                    topic = "data_structures",
+                    difficulty = "Medium",
+                    instructions = "Iterate over `[2, 4, 6]` and print each doubled (`4`, `8`, `12`).",
+                    starterCode = "nums = [2, 4, 6]\n# Print each item * 2\n",
+                    expectedOutput = "4\n8\n12",
+                    hints = listOf("for n in nums:\n    print(n * 2)"),
+                    xp = 30,
+                    lessonId = "L26"
                 )
             )
         ),
@@ -344,7 +557,31 @@ object OfflineCurriculum {
             ),
             tasks = listOf(
                 TaskChallenge(
-                    id = "TASK 010",
+                    id = "TASK 027",
+                    title = "Define & Call Function",
+                    topic = "functions",
+                    difficulty = "Easy",
+                    instructions = "Define `def say_hi():` that prints `Hi!`, then call `say_hi()`.",
+                    starterCode = "# Define say_hi() and call it\n",
+                    expectedOutput = "Hi!",
+                    hints = listOf("def say_hi():\n    print(\"Hi!\")\nsay_hi()"),
+                    xp = 25,
+                    lessonId = "L27"
+                ),
+                TaskChallenge(
+                    id = "TASK 028",
+                    title = "Function Parameter Double",
+                    topic = "functions",
+                    difficulty = "Easy",
+                    instructions = "Define `def double(n):` that prints `n * 2`, and call `double(7)` (`14`).",
+                    starterCode = "# Define double(n) and call double(7)\n",
+                    expectedOutput = "14",
+                    hints = listOf("def double(n):\n    print(n * 2)\ndouble(7)"),
+                    xp = 30,
+                    lessonId = "L28"
+                ),
+                TaskChallenge(
+                    id = "TASK 029",
                     title = "Square Function",
                     topic = "functions",
                     difficulty = "Medium",
@@ -352,10 +589,11 @@ object OfflineCurriculum {
                     starterCode = "# Define square(n) and print square(6)\n",
                     expectedOutput = "36",
                     hints = listOf("def square(n):\n    return n * n\nprint(square(6))"),
-                    xp = 35
+                    xp = 35,
+                    lessonId = "L29"
                 ),
                 TaskChallenge(
-                    id = "TASK 011",
+                    id = "TASK 030",
                     title = "Default Greeting",
                     topic = "functions",
                     difficulty = "Medium",
@@ -363,7 +601,32 @@ object OfflineCurriculum {
                     starterCode = "# Define greet with default parameter\n",
                     expectedOutput = "Hi, PyMentor",
                     hints = listOf("def greet(name=\"PyMentor\"):\n    return f\"Hi, {name}\"\nprint(greet())"),
-                    xp = 35
+                    xp = 35,
+                    lessonId = "L30"
+                ),
+                TaskChallenge(
+                    id = "TASK 031",
+                    title = "Local vs Global Scope",
+                    topic = "functions",
+                    difficulty = "Medium",
+                    instructions = "Keep `x = 10` outside, define `show()` with local `x = 5` printing `5`, call `show()`, then print outer `x` (`10`).",
+                    starterCode = "x = 10\n# Define show() and print local then global x\n",
+                    expectedOutput = "5\n10",
+                    hints = listOf("def show():\n    x = 5\n    print(x)\nshow()\nprint(x)"),
+                    xp = 35,
+                    lessonId = "L31"
+                ),
+                TaskChallenge(
+                    id = "TASK 032",
+                    title = "Lambda Add Ten",
+                    topic = "functions",
+                    difficulty = "Medium",
+                    instructions = "Create `add_ten = lambda x: x + 10` and print `add_ten(5)` (`15`).",
+                    starterCode = "# Define add_ten lambda and print add_ten(5)\n",
+                    expectedOutput = "15",
+                    hints = listOf("add_ten = lambda x: x + 10\nprint(add_ten(5))"),
+                    xp = 35,
+                    lessonId = "L32"
                 )
             )
         ),
@@ -382,7 +645,7 @@ object OfflineCurriculum {
             ),
             tasks = listOf(
                 TaskChallenge(
-                    id = "TASK 012",
+                    id = "TASK 033",
                     title = "Safe Division",
                     topic = "oop_and_io",
                     difficulty = "Hard",
@@ -390,7 +653,56 @@ object OfflineCurriculum {
                     starterCode = "# Handle ZeroDivisionError below\n",
                     expectedOutput = "Cannot divide by zero",
                     hints = listOf("try:\n    x = 10 / 0\nexcept ZeroDivisionError:\n    print(\"Cannot divide by zero\")"),
-                    xp = 50
+                    xp = 50,
+                    lessonId = "L33"
+                ),
+                TaskChallenge(
+                    id = "TASK 034",
+                    title = "File Write & Read",
+                    topic = "oop_and_io",
+                    difficulty = "Hard",
+                    instructions = "Write `PyMentor` to `note.txt` using `with open(...)`, read it back, and print its content.",
+                    starterCode = "# Write and read note.txt\n",
+                    expectedOutput = "PyMentor",
+                    hints = listOf("with open(\"note.txt\", \"w\") as f:\n    f.write(\"PyMentor\")\nwith open(\"note.txt\", \"r\") as f:\n    print(f.read())"),
+                    xp = 50,
+                    lessonId = "L34"
+                ),
+                TaskChallenge(
+                    id = "TASK 035",
+                    title = "Math Module Sqrt",
+                    topic = "oop_and_io",
+                    difficulty = "Medium",
+                    instructions = "Import `math` and print `int(math.sqrt(64))` (`8`).",
+                    starterCode = "# Import math and print int(math.sqrt(64))\n",
+                    expectedOutput = "8",
+                    hints = listOf("import math\nprint(int(math.sqrt(64)))"),
+                    xp = 40,
+                    lessonId = "L35"
+                ),
+                TaskChallenge(
+                    id = "TASK 036",
+                    title = "Book Class Attribute",
+                    topic = "oop_and_io",
+                    difficulty = "Hard",
+                    instructions = "Define `class Book:` with `__init__(self, title)`, instantiate `Book(\"Python\")`, and print its `title`.",
+                    starterCode = "# Define Book class and print title\n",
+                    expectedOutput = "Python",
+                    hints = listOf("class Book:\n    def __init__(self, title):\n        self.title = title\nprint(Book(\"Python\").title)"),
+                    xp = 50,
+                    lessonId = "L36"
+                ),
+                TaskChallenge(
+                    id = "TASK 037",
+                    title = "Counter Class Method",
+                    topic = "oop_and_io",
+                    difficulty = "Hard",
+                    instructions = "Define `Counter` starting at `count = 0` with `inc()` incrementing by `1`. Call `inc()` twice and print `count` (`2`).",
+                    starterCode = "# Define Counter class, call inc() twice, print count\n",
+                    expectedOutput = "2",
+                    hints = listOf("c = Counter()\nc.inc()\nc.inc()\nprint(c.count)"),
+                    xp = 60,
+                    lessonId = "L37"
                 )
             )
         )

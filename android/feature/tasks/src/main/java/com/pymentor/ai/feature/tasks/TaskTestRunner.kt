@@ -33,6 +33,9 @@ class TaskTestRunner(
             when (event) {
                 is ExecutionEvent.StdOut -> stdoutBuilder.append(event.line).append("\n")
                 is ExecutionEvent.StdErr -> stderrBuilder.append(event.line).append("\n")
+                is ExecutionEvent.OutputChunk -> {
+                    if (event.isError) stderrBuilder.append(event.text) else stdoutBuilder.append(event.text)
+                }
                 is ExecutionEvent.Completed -> exitCode = event.exitCode
                 is ExecutionEvent.Timeout -> {
                     return@withContext TaskEvaluationResult(

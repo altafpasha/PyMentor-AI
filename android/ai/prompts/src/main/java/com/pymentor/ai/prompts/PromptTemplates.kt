@@ -79,13 +79,14 @@ object IntentClassifier {
     private val greetingExact = setOf(
         "hi", "hii", "hiii", "hello", "hey", "heyy", "yo", "sup",
         "good morning", "good afternoon", "good evening", "good night",
-        "how are you", "how r u", "whats up", "what's up", "wassup",
+        "how are you", "how r u", "how's it going", "hows it going",
+        "whats up", "what's up", "wassup",
         "thanks", "thank you", "thx", "ty", "ok", "okay", "cool", "nice", "bye", "goodbye"
     )
 
     private val greetingPrefixes = listOf(
         "hi ", "hello ", "hey ", "good morning", "good afternoon", "good evening",
-        "how are you", "what's up", "whats up"
+        "how are you", "how's it going", "what's up", "whats up"
     )
 
     private val pythonKeywords = listOf(
@@ -100,16 +101,17 @@ object IntentClassifier {
         "debug", "error", "traceback", "exception", "nameerror", "typeerror",
         "syntaxerror", "valueerror", "indexerror", "keyerror", "attributeerror",
         "indentationerror", "zerodivisionerror", "importerror", "modulenotfounderror",
-        "not working", "doesn't work", "doesnt work", "broken", "crash", "bug", "fix this", "fix my"
+        "not working", "doesn't work", "doesnt work", "failing", "failed", "crash", "bug",
+        "fix this", "fix my", "why is my code"
     )
 
     private val hintKeywords = listOf(
-        "hint", "clue", "nudge", "stuck", "help me start"
+        "hint", "clue", "nudge", "help me start"
     )
 
     private val explainKeywords = listOf(
-        "explain this", "explain my code", "explain the code", "what does this",
-        "how does this code", "walk me through", "understand this code", "line by line"
+        "explain this", "explain my code", "explain my current code", "explain the code",
+        "what does this", "how does this code", "walk me through", "understand this code", "line by line"
     )
 
     private val reviewKeywords = listOf(
@@ -164,8 +166,9 @@ object IntentClassifier {
 
         if (mentionsPythonOrCode) {
             return when {
-                mode == TutorMode.DEBUG && hasError -> ConversationIntent.DEBUG
-                mode == TutorMode.EXPLAIN && hasSelection -> ConversationIntent.CODE_EXPLANATION
+                normalized.startsWith("what ") ||
+                    normalized.contains("difference between") ||
+                    normalized.startsWith("explain the difference") -> ConversationIntent.PYTHON_QUESTION
                 mode == TutorMode.REVIEW -> ConversationIntent.CODE_REVIEW
                 mode == TutorMode.HINT -> ConversationIntent.HINT_REQUEST
                 else -> ConversationIntent.PYTHON_QUESTION
@@ -231,6 +234,9 @@ You operate locally and privately on the user's device.
 
 Rules:
 - Answer the user's actual question first.
+- Respond naturally to greetings, casual conversation, and general questions without forcing Python lessons or exercises.
+- Never pretend to have human feelings, personal experiences, or human memories.
+- Empathize and encourage the student if they express frustration or struggle.
 - Avoid repeating previous answers; understand follow-up questions using conversation history.
 - Do not force conversations into the current lesson unless the user asks about it.
 - Do not automatically give an exercise in every response.
@@ -407,26 +413,33 @@ $userAsk<|im_end|>
             hasSelection = hasSelection,
             hasError = hasExecutionOutput
         )
-        val isConversationalChat = action == AiAction.CHAT && !isQuizActive
-        val wantsCodeContext = !isConversationalChat ||
-            hasSelection ||
-            intent in setOf(
-                ConversationIntent.CODE_EXPLANATION,
-                ConversationIntent.DEBUG,
-                ConversationIntent.CODE_REVIEW,
-                ConversationIntent.HINT_REQUEST
-            ) ||
-            listOf("my code", "this code", "editor", "failing", "error", "bug", "task", "exercise", "check my")
-                .any { lowerMsg.contains(it) }
-        val wantsLessonTheory = !isConversationalChat ||
-            listOf("this lesson", "current lesson", "lesson example").any { lowerMsg.contains(it) }
+        val isGreeting = intent == ConversationIntent.GREETING
+        val isGeneralOrPythonQuestion = action == AiAction.CHAT && !isQuizActive &&
+            intent in setOf(ConversationIntent.GENERAL_QUESTION, ConversationIntent.PYTHON_QUESTION, ConversationIntent.CONTINUATION)
+
+        val wantsCodeContext = !isGreeting && !isGeneralOrPythonQuestion && (
+            action in setOf(AiAction.EXPLAIN, AiAction.DEBUG, AiAction.REVIEW, AiAction.HINT) ||
+                hasSelection ||
+                intent in setOf(
+                    ConversationIntent.CODE_EXPLANATION,
+                    ConversationIntent.DEBUG,
+                    ConversationIntent.CODE_REVIEW,
+                    ConversationIntent.HINT_REQUEST
+                ) ||
+                listOf("my code", "this code", "editor", "failing", "error", "bug", "task", "exercise", "check my")
+                    .any { lowerMsg.contains(it) }
+            )
+        val wantsLessonTheory = !isGreeting && !isGeneralOrPythonQuestion && (
+            action in setOf(AiAction.TEACH, AiAction.QUIZ) ||
+                listOf("this lesson", "current lesson", "lesson example").any { lowerMsg.contains(it) }
+            )
 
         return StructuredPromptRequest(
             systemInstructions = SYSTEM_BASE,
             userMessage = userMessage,
-            currentLesson = if (hasLesson) context.lessonTitle else null,
+            currentLesson = if (hasLesson && wantsLessonTheory) context.lessonTitle else null,
             lessonContent = if (hasLesson && wantsLessonTheory) context.theoryContent else null,
-            currentTask = if (wantsCodeContext) context.currentTaskTitle else null,
+            currentTask = if (wantsCodeContext || intent == ConversationIntent.HINT_REQUEST) context.currentTaskTitle else null,
             editorCode = if (wantsCodeContext) (context.selectedCode?.takeIf { it.isNotBlank() } ?: context.fullCode.takeIf { it.isNotBlank() }) else null,
             expectedOutput = if (hasLesson && wantsLessonTheory) context.expectedOutput else null,
             conversationHistory = context.conversationHistory.takeLast(12),
@@ -452,19 +465,52 @@ $userAsk<|im_end|>
             hasError = hasExecutionOutput
         )
 
+        // Pure greetings get a lightweight conversational prompt with NO editor/lesson/task context
+        if (intent == ConversationIntent.GREETING && !isQuizActive) {
+            val chatHistoryTurns = buildString {
+                context.conversationHistory.takeLast(4).forEach { (role, text) ->
+                    val clean = text.replace(Regex("<think>[\\s\\S]*?</think>"), "").trim()
+                    if (clean.isNotEmpty()) {
+                        val chatRole = if (role.equals("user", ignoreCase = true)) "user" else "assistant"
+                        append("<|im_start|>$chatRole\n${clean.take(250)}<|im_end|>\n")
+                    }
+                }
+            }
+            return """<|im_start|>system
+You are Jarvis, a friendly, concise Python mentor in PyMentor.
+Respond warmly and naturally in 1 to 2 short sentences (e.g., asking what they'd like to learn or practice in Python today).
+Do NOT explain any editor code, do NOT start a lesson, and do NOT invent tasks or errors.<|im_end|>
+$chatHistoryTurns<|im_start|>user
+$userMessage<|im_end|>
+<|im_start|>assistant
+"""
+        }
+
         val isConversationalChat = action == AiAction.CHAT && !isQuizActive
-        val wantsCodeContext = !isConversationalChat ||
-            hasSelection ||
-            intent in setOf(
-                ConversationIntent.CODE_EXPLANATION,
-                ConversationIntent.DEBUG,
-                ConversationIntent.CODE_REVIEW,
-                ConversationIntent.HINT_REQUEST
-            ) ||
-            listOf("my code", "this code", "editor", "failing", "error", "bug", "task", "exercise", "check my")
-                .any { lowerMsg.contains(it) }
-        val wantsLessonTheory = !isConversationalChat ||
-            listOf("this lesson", "current lesson", "lesson example").any { lowerMsg.contains(it) }
+        val isGeneralOrPythonQuestion = isConversationalChat &&
+            intent in setOf(ConversationIntent.GENERAL_QUESTION, ConversationIntent.PYTHON_QUESTION, ConversationIntent.CONTINUATION)
+
+        val wantsCodeContext = !isGeneralOrPythonQuestion && (
+            action in setOf(AiAction.EXPLAIN, AiAction.DEBUG, AiAction.REVIEW) ||
+                hasSelection ||
+                intent in setOf(
+                    ConversationIntent.CODE_EXPLANATION,
+                    ConversationIntent.DEBUG,
+                    ConversationIntent.CODE_REVIEW
+                ) ||
+                listOf("my code", "this code", "editor", "failing", "error", "bug", "check my")
+                    .any { lowerMsg.contains(it) }
+            )
+        val wantsTaskContext = action == AiAction.HINT ||
+            intent == ConversationIntent.HINT_REQUEST ||
+            listOf("task", "exercise", "hint", "stuck").any { lowerMsg.contains(it) }
+        val wantsExecutionContext = action == AiAction.DEBUG ||
+            intent == ConversationIntent.DEBUG ||
+            listOf("error", "traceback", "exception", "failing", "output", "crash").any { lowerMsg.contains(it) }
+        val wantsLessonTheory = !isGeneralOrPythonQuestion && (
+            action in setOf(AiAction.TEACH, AiAction.QUIZ) ||
+                listOf("this lesson", "current lesson", "lesson example").any { lowerMsg.contains(it) }
+            )
 
         val lessonRelevanceRule = if (isConversationalChat) {
             """
@@ -591,17 +637,18 @@ Answer the student's question concisely using the current lesson context if rele
                 if (!context.progressSummary.isNullOrBlank()) append("Progress: ${context.progressSummary}\n")
                 if (context.weakTopics.isNotEmpty()) append("Weak Topics: ${context.weakTopics.joinToString(", ")}\n")
             }
-            if (wantsCodeContext) {
-                append("\n--- IDE & Task Context (PRIMARY SOURCE: LIVE_EDITOR_BUFFER) ---\n")
-                if (!context.currentTaskTitle.isNullOrBlank()) {
-                    append("Current Task: ${context.currentTaskTitle}\n")
-                    if (!context.currentTaskRequirements.isNullOrBlank()) {
-                        append("Task Requirements: ${context.currentTaskRequirements}\n")
-                    }
+            if (wantsTaskContext && !context.currentTaskTitle.isNullOrBlank()) {
+                append("\n--- Active Task Context ---\n")
+                append("Current Task: ${context.currentTaskTitle}\n")
+                if (!context.currentTaskRequirements.isNullOrBlank()) {
+                    append("Task Requirements: ${context.currentTaskRequirements}\n")
                 }
                 if (context.previousAttempts.isNotEmpty()) {
                     append("Recent Attempts: ${context.previousAttempts.takeLast(2).joinToString(" | ")}\n")
                 }
+            }
+            if (wantsCodeContext) {
+                append("\n--- IDE Context (PRIMARY SOURCE: LIVE_EDITOR_BUFFER) ---\n")
                 append("File: ${context.fileName} | Language: ${context.language} | Cursor Line: ${context.cursorLine ?: 1}\n")
                 if (hasSelection) {
                     append("Selected Code (PRIMARY FOCUS):\n```python\n${context.selectedCode}\n```\n")
@@ -610,14 +657,20 @@ Answer the student's question concisely using the current lesson context if rele
                     val snippet = context.fullCode.lines().take(60).joinToString("\n")
                     append("Active File Snippet:\n```python\n$snippet\n```\n")
                 } else if (!hasSelection) {
-                    append("LIVE_EDITOR_CODE: <EMPTY>\n")
+                    append("LIVE_EDITOR_CODE: <EMPTY> (Do NOT invent code; ask the student to write or paste code if needed.)\n")
                 }
+            }
+            if (wantsExecutionContext) {
                 if (!context.compilerErrors.isNullOrBlank()) {
-                    append("Compiler/Runtime Errors:\n${context.compilerErrors.take(500)}\n")
+                    append("Latest Execution Errors:\n${context.compilerErrors.take(500)}\n")
                 }
-                if (!context.terminalOutput.isNullOrBlank() && action == AiAction.DEBUG) {
-                    append("Terminal Output:\n${context.terminalOutput.take(500)}\n")
+                if (!context.terminalOutput.isNullOrBlank()) {
+                    append("Latest Terminal Output:\n${context.terminalOutput.take(500)}\n")
                 }
+            }
+            if (isGeneralOrPythonQuestion && !context.userLevel.isNullOrBlank()) {
+                append("\n--- Learner Level ---\n")
+                append("Level: ${context.userLevel} | Depth: ${context.explanationDepth} | Length: ${context.responseLength}\n")
             }
         }
 

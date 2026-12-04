@@ -161,9 +161,11 @@ fun CurriculumScreen(
             onQuizAnswered = { isCorrect -> onQuizAnswered(parentLevel, isCorrect) },
             onTryCodeInIde = { onTryCodeInIde(selectedLesson, parentLevel) },
             onOpenModuleTask = {
-                val task = parentLevel.tasks.firstOrNull { t ->
-                    TaskProgressionManager.isTaskUnlocked(t.id, allTasks, completedTaskIds, levels, completedLessonIds)
-                } ?: parentLevel.tasks.firstOrNull()
+                val task = com.pymentor.ai.core.model.LessonSyncHelper.resolveTaskForLesson(
+                    lessonId = selectedLesson.id,
+                    levels = levels,
+                    allTasks = allTasks
+                )
                 if (task != null) {
                     onTryTask?.invoke(task)
                 }

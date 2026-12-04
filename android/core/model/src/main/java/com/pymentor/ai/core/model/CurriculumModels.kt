@@ -30,7 +30,8 @@ data class TaskChallenge(
     val expectedOutput: String = "",
     val hints: List<String> = emptyList(),
     val testScript: String = "",
-    val xp: Int = 10
+    val xp: Int = 10,
+    val lessonId: String? = null
 )
 
 @Serializable

@@ -2,6 +2,8 @@ package com.pymentor.ai.feature.tutor
 
 import com.pymentor.ai.prompts.AiAction
 import com.pymentor.ai.prompts.AiTutorContext
+import com.pymentor.ai.prompts.ConversationIntent
+import com.pymentor.ai.prompts.IntentClassifier
 import com.pymentor.ai.prompts.PromptTemplates
 import com.pymentor.ai.prompts.TutorMode
 import com.pymentor.ai.runtime.AiInferenceEngine
@@ -17,17 +19,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 data class ChatMessage(
     val id: String = UUID.randomUUID().toString(),
     val sender: String, // "user" or "assistant"
     val content: String,
     val isStreaming: Boolean = false,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val requestId: String = ""
 )
 
 data class TutorChatState(
-    val currentMode: TutorMode = TutorMode.LEARN,
+    val currentMode: TutorMode = TutorMode.ASK,
     val currentAction: AiAction = AiAction.CHAT,
     val currentLessonId: String? = null,
     val isQuizActive: Boolean = false,
@@ -53,6 +57,7 @@ class TutorOrchestrator(
     val uiState: StateFlow<TutorChatState> = _uiState.asStateFlow()
 
     private var currentStreamJob: Job? = null
+    private val activeRequestIdRef = AtomicReference<String?>(null)
 
     @Volatile
     private var selectedModelName: String = "local-gguf"
@@ -129,16 +134,57 @@ class TutorOrchestrator(
         userText: String,
         context: AiTutorContext
     ) {
-        val action = when (_uiState.value.currentMode) {
-            TutorMode.EXPLAIN -> AiAction.EXPLAIN
-            TutorMode.HINT -> AiAction.HINT
-            TutorMode.DEBUG -> AiAction.DEBUG
-            TutorMode.REVIEW -> AiAction.REVIEW
-            TutorMode.QUIZ -> AiAction.QUIZ
-            TutorMode.LEARN -> AiAction.TEACH
-            else -> AiAction.CHAT
+        val intent = IntentClassifier.classify(
+            userMessage = userText,
+            mode = _uiState.value.currentMode,
+            hasSelection = !context.selectedCode.isNullOrBlank(),
+            hasError = !context.compilerErrors.isNullOrBlank()
+        )
+        val lower = userText.trim().lowercase()
+        val wantsNewQuiz = lower.contains("quiz") || lower.contains("test me")
+        val action = when (intent) {
+            ConversationIntent.GREETING,
+            ConversationIntent.GENERAL_QUESTION,
+            ConversationIntent.PYTHON_QUESTION,
+            ConversationIntent.CODE_GENERATION,
+            ConversationIntent.CONTINUATION -> AiAction.CHAT
+            ConversationIntent.CODE_EXPLANATION -> AiAction.EXPLAIN
+            ConversationIntent.DEBUG -> AiAction.DEBUG
+            ConversationIntent.HINT_REQUEST -> AiAction.HINT
+            ConversationIntent.CODE_REVIEW -> AiAction.REVIEW
+            ConversationIntent.QUIZ_REQUEST -> if (_uiState.value.isQuizActive && !wantsNewQuiz) AiAction.CHAT else AiAction.QUIZ
+            ConversationIntent.UNCLEAR -> when (_uiState.value.currentMode) {
+                TutorMode.EXPLAIN -> AiAction.EXPLAIN
+                TutorMode.HINT -> AiAction.HINT
+                TutorMode.DEBUG -> AiAction.DEBUG
+                TutorMode.REVIEW -> AiAction.REVIEW
+                TutorMode.QUIZ -> if (_uiState.value.isQuizActive && !wantsNewQuiz) AiAction.CHAT else AiAction.QUIZ
+                else -> AiAction.CHAT
+            }
         }
         runIdeAction(action = action, userText = userText, context = context)
+    }
+
+    fun regenerateLastResponse(context: AiTutorContext): Boolean {
+        val msgs = _uiState.value.messages
+        val lastUserIdx = msgs.indexOfLast { it.sender == "user" && it.content.isNotBlank() }
+        if (lastUserIdx == -1) return false
+        val lastUserMsg = msgs[lastUserIdx]
+        cancelActiveStreamInternal()
+        _uiState.value = _uiState.value.copy(
+            messages = msgs.subList(0, lastUserIdx),
+            isGenerating = false,
+            error = null
+        )
+        sendContextualMessage(lastUserMsg.content, context)
+        return true
+    }
+
+    private fun cancelActiveStreamInternal() {
+        activeRequestIdRef.set(null)
+        currentStreamJob?.cancel()
+        currentStreamJob = null
+        scope.launch { inferenceEngine.cancelGeneration() }
     }
 
     fun runIdeAction(
@@ -147,9 +193,18 @@ class TutorOrchestrator(
         context: AiTutorContext
     ) {
         val trimmed = userText.trim()
-        if (trimmed.isEmpty() || _uiState.value.isGenerating) return
+        if (trimmed.isEmpty()) return
+
+        if (_uiState.value.isGenerating) {
+            cancelActiveStreamInternal()
+            _uiState.value = _uiState.value.copy(
+                isGenerating = false,
+                messages = _uiState.value.messages.map { it.copy(isStreaming = false) }
+            )
+        }
 
         val requestId = UUID.randomUUID().toString().take(8)
+        activeRequestIdRef.set(requestId)
 
         if (inferenceEngine.state.value != EngineState.Ready) {
             val errMsg = "No local AI model loaded. Download or load a compatible model from Models to chat offline."
@@ -221,13 +276,14 @@ class TutorOrchestrator(
             conversationHistory = priorHistory
         )
 
-        val userMsg = ChatMessage(sender = "user", content = trimmed)
+        val userMsg = ChatMessage(sender = "user", content = trimmed, requestId = requestId)
         val assistantMsgId = UUID.randomUUID().toString()
         val initialAssistantMsg = ChatMessage(
             id = assistantMsgId,
             sender = "assistant",
             content = "",
-            isStreaming = true
+            isStreaming = true,
+            requestId = requestId
         )
 
         val boundedMessages = (_uiState.value.messages + userMsg + initialAssistantMsg).takeLast(100)
@@ -260,17 +316,18 @@ class TutorOrchestrator(
                 }
             )
         }
+        val isAnsweringActiveQuiz = action == AiAction.CHAT && _uiState.value.isQuizActive
         val structured = PromptTemplates.buildStructuredRequest(
             context = enrichedContext,
             userMessage = trimmed,
             hintLevel = nextHintLevel,
-            isQuizActive = nextQuizActive
+            isQuizActive = isAnsweringActiveQuiz
         )
         val prompt = PromptTemplates.buildActionPrompt(
             context = enrichedContext,
             userMessage = trimmed,
             hintLevel = nextHintLevel,
-            isQuizActive = nextQuizActive
+            isQuizActive = isAnsweringActiveQuiz
         )
         executePromptStream(
             prompt = prompt,
@@ -316,13 +373,17 @@ class TutorOrchestrator(
             .filter { it.content.isNotBlank() }
             .map { it.sender to it.content }
 
-        val userMsg = ChatMessage(sender = "user", content = trimmed)
+        val requestId = UUID.randomUUID().toString().take(8)
+        activeRequestIdRef.set(requestId)
+
+        val userMsg = ChatMessage(sender = "user", content = trimmed, requestId = requestId)
         val assistantMsgId = UUID.randomUUID().toString()
         val initialAssistantMsg = ChatMessage(
             id = assistantMsgId,
             sender = "assistant",
             content = "",
-            isStreaming = true
+            isStreaming = true,
+            requestId = requestId
         )
 
         val updatedMessages = _uiState.value.messages + userMsg + initialAssistantMsg
@@ -348,7 +409,7 @@ class TutorOrchestrator(
             prompt = prompt,
             userMsg = userMsg,
             assistantMsgId = assistantMsgId,
-            requestId = UUID.randomUUID().toString().take(8),
+            requestId = requestId,
             structured = com.pymentor.ai.prompts.StructuredPromptRequest(
                 systemInstructions = "TutorMode=${_uiState.value.currentMode}",
                 userMessage = trimmed,
@@ -373,17 +434,19 @@ class TutorOrchestrator(
             val inferenceStartMs = System.currentTimeMillis()
             try {
                 inferenceEngine.generateStream(prompt, InferenceParams()).collect { chunk ->
+                    if (activeRequestIdRef.get() != requestId) return@collect
                     builder.append(chunk.token)
                     val currentContent = builder.toString()
                     voiceStreamListener?.onToken(chunk.token)
                     _uiState.value = _uiState.value.copy(
                         messages = _uiState.value.messages.map { msg ->
-                            if (msg.id == assistantMsgId) {
+                            if (msg.id == assistantMsgId && msg.requestId == requestId) {
                                 msg.copy(content = currentContent, isStreaming = !chunk.isFinished)
                             } else msg
                         }
                     )
                 }
+                if (activeRequestIdRef.get() != requestId) return@launch
                 val inferenceEndMs = System.currentTimeMillis()
                 val rawResponse = builder.toString()
                 val finalAssistant = _uiState.value.messages.firstOrNull { it.id == assistantMsgId }
@@ -404,7 +467,7 @@ class TutorOrchestrator(
                 )
 
                 if (finalDisplay.isNotBlank()) {
-                    onPersistMessage((finalAssistant ?: ChatMessage(id = assistantMsgId, sender = "assistant", content = finalDisplay)).copy(isStreaming = false))
+                    onPersistMessage((finalAssistant ?: ChatMessage(id = assistantMsgId, sender = "assistant", content = finalDisplay, requestId = requestId)).copy(isStreaming = false))
                     voiceStreamListener?.onCompleted(finalDisplay)
                 } else {
                     val emptyErr = "AI model returned an empty response. Please try again."
@@ -412,8 +475,9 @@ class TutorOrchestrator(
                     voiceStreamListener?.onError(emptyErr)
                 }
             } catch (_: CancellationException) {
-                // Normal cancellation via stopGeneration()
+                // Normal cancellation via stopGeneration() or superseded request
             } catch (e: Exception) {
+                if (activeRequestIdRef.get() != requestId) return@launch
                 val inferenceEndMs = System.currentTimeMillis()
                 val errMsg = e.localizedMessage ?: "Generation interrupted"
                 logDiagnostics(
@@ -438,12 +502,14 @@ class TutorOrchestrator(
                     }
                 )
             } finally {
-                _uiState.value = _uiState.value.copy(
-                    isGenerating = false,
-                    messages = _uiState.value.messages.map { msg ->
-                        if (msg.id == assistantMsgId) msg.copy(isStreaming = false) else msg
-                    }
-                )
+                if (activeRequestIdRef.compareAndSet(requestId, null)) {
+                    _uiState.value = _uiState.value.copy(
+                        isGenerating = false,
+                        messages = _uiState.value.messages.map { msg ->
+                            if (msg.id == assistantMsgId) msg.copy(isStreaming = false) else msg
+                        }
+                    )
+                }
             }
         }
     }
@@ -486,13 +552,15 @@ class TutorOrchestrator(
     }
 
     fun stopGeneration() {
+        activeRequestIdRef.set(null)
+        currentStreamJob?.cancel()
+        currentStreamJob = null
+        _uiState.value = _uiState.value.copy(
+            isGenerating = false,
+            messages = _uiState.value.messages.map { it.copy(isStreaming = false) }
+        )
         scope.launch {
             inferenceEngine.cancelGeneration()
-            currentStreamJob?.cancel()
-            _uiState.value = _uiState.value.copy(
-                isGenerating = false,
-                messages = _uiState.value.messages.map { it.copy(isStreaming = false) }
-            )
         }
     }
 

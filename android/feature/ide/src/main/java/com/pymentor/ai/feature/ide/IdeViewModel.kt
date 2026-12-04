@@ -3,6 +3,7 @@ package com.pymentor.ai.feature.ide
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import com.pymentor.ai.python.executor.ExecutionEvent
+import com.pymentor.ai.python.executor.ExecutionLifecycleState
 import com.pymentor.ai.python.executor.PythonExecutor
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,6 +19,19 @@ data class OpenFile(
 ) {
     val content: String get() = textFieldValue.text
 }
+
+enum class TerminalEntryType {
+    SYSTEM,
+    STDOUT,
+    STDIN,
+    STDERR
+}
+
+data class TerminalEntry(
+    val id: Long,
+    val text: String,
+    val type: TerminalEntryType
+)
 
 data class AiDiffProposal(
     val originalCode: String,
@@ -38,7 +52,10 @@ data class IdeUiState(
     ),
     val activeFileIndex: Int = 0,
     val isRunning: Boolean = false,
+    val executionState: ExecutionLifecycleState = ExecutionLifecycleState.IDLE,
     val terminalOutput: String = "",
+    val terminalEntries: List<TerminalEntry> = emptyList(),
+    val inputPrompt: String = "",
     val exitCode: Int? = null,
     val activeDiffProposal: AiDiffProposal? = null,
     val autoPairEnabled: Boolean = true,
@@ -46,6 +63,8 @@ data class IdeUiState(
     val searchQuery: String = "",
     val replaceQuery: String = ""
 ) {
+    val isWaitingForInput: Boolean
+        get() = executionState == ExecutionLifecycleState.WAITING_FOR_INPUT
     val activeFile: OpenFile?
         get() = openFiles.getOrNull(activeFileIndex)
 
@@ -80,6 +99,7 @@ class IdeViewModel(
 
     private var executionJob: Job? = null
     private var autosaveJob: Job? = null
+    private var nextEntryId: Long = 1L
 
     init {
         val initialFile = _uiState.value.activeFile
@@ -133,11 +153,19 @@ class IdeViewModel(
         openFiles.forEach { file ->
             getHistory(file.path).recordState(file.textFieldValue)
         }
+        val restoredEntries = if (terminalOutput.isNotBlank()) {
+            listOf(TerminalEntry(id = nextEntryId++, text = terminalOutput, type = TerminalEntryType.STDOUT))
+        } else {
+            emptyList()
+        }
         _uiState.value = _uiState.value.copy(
             openFiles = openFiles,
             activeFileIndex = activeIndex.coerceIn(0, openFiles.lastIndex),
             isRunning = false,
+            executionState = ExecutionLifecycleState.IDLE,
             terminalOutput = terminalOutput,
+            terminalEntries = restoredEntries,
+            inputPrompt = "",
             exitCode = exitCode,
             autoPairEnabled = autoPairEnabled
         )
@@ -394,74 +422,193 @@ class IdeViewModel(
         return updated to TextRange(newStart, newEnd)
     }
 
+    @Synchronized
+    private fun appendTerminalEntry(type: TerminalEntryType, rawText: String) {
+        if (rawText.isEmpty() && type != TerminalEntryType.STDIN) return
+        val state = _uiState.value
+        val currentEntries = state.terminalEntries.toMutableList()
+
+        val canCoalesce = (type == TerminalEntryType.STDOUT || type == TerminalEntryType.STDERR) &&
+            currentEntries.isNotEmpty() &&
+            currentEntries.last().type == type &&
+            !currentEntries.last().text.endsWith("\n")
+
+        if (canCoalesce) {
+            val last = currentEntries.last()
+            currentEntries[currentEntries.lastIndex] = last.copy(text = last.text + rawText)
+        } else {
+            currentEntries.add(TerminalEntry(id = nextEntryId++, text = rawText, type = type))
+        }
+
+        val plainAddition = when (type) {
+            TerminalEntryType.STDIN -> "» $rawText\n"
+            TerminalEntryType.STDERR -> if (rawText.startsWith("stderr:")) rawText else rawText
+            else -> rawText
+        }
+
+        _uiState.value = state.copy(
+            terminalEntries = currentEntries,
+            terminalOutput = state.terminalOutput + plainAddition
+        )
+    }
+
     fun runCode(workspaceDir: File) {
         val activeFile = _uiState.value.activeFile ?: return
         if (_uiState.value.isRunning) return
         flushPendingSave()
 
+        val header = if (_uiState.value.terminalEntries.isNotEmpty()) {
+            "\n> Running ${activeFile.name}...\n"
+        } else {
+            "> Running ${activeFile.name}...\n"
+        }
+
         _uiState.value = _uiState.value.copy(
             isRunning = true,
-            terminalOutput = "> Running ${activeFile.name}...\n",
+            executionState = ExecutionLifecycleState.RUNNING,
+            inputPrompt = "",
             exitCode = null
         )
+        appendTerminalEntry(TerminalEntryType.SYSTEM, header)
 
         executionJob = scope.launch(ioDispatcher) {
-            val builder = StringBuilder(_uiState.value.terminalOutput)
             pythonExecutor.executeScript(activeFile.content, workspaceDir).collect { event ->
                 when (event) {
+                    is ExecutionEvent.Started -> {
+                        _uiState.value = _uiState.value.copy(
+                            executionState = ExecutionLifecycleState.RUNNING
+                        )
+                    }
+                    is ExecutionEvent.OutputChunk -> {
+                        val entryType = if (event.isError) TerminalEntryType.STDERR else TerminalEntryType.STDOUT
+                        appendTerminalEntry(entryType, event.text)
+                    }
                     is ExecutionEvent.StdOut -> {
-                        builder.append(event.line).append("\n")
-                        _uiState.value = _uiState.value.copy(terminalOutput = builder.toString())
+                        appendTerminalEntry(TerminalEntryType.STDOUT, event.line + "\n")
                     }
                     is ExecutionEvent.StdErr -> {
-                        builder.append("stderr: ").append(event.line).append("\n")
-                        _uiState.value = _uiState.value.copy(terminalOutput = builder.toString())
+                        appendTerminalEntry(TerminalEntryType.STDERR, event.line + "\n")
+                    }
+                    is ExecutionEvent.WaitingForInput -> {
+                        _uiState.value = _uiState.value.copy(
+                            executionState = ExecutionLifecycleState.WAITING_FOR_INPUT,
+                            inputPrompt = event.prompt
+                        )
                     }
                     is ExecutionEvent.Completed -> {
-                        builder.append("\nProcess completed with exit code ${event.exitCode} (${event.durationMs}ms)\n")
-                        val out = builder.toString()
+                        appendTerminalEntry(
+                            TerminalEntryType.SYSTEM,
+                            "\nProcess completed with exit code ${event.exitCode} (${event.durationMs}ms)\n"
+                        )
+                        val finalState = if (event.exitCode == 0) {
+                            ExecutionLifecycleState.COMPLETED
+                        } else {
+                            ExecutionLifecycleState.ERROR
+                        }
+                        val out = _uiState.value.terminalOutput
                         _uiState.value = _uiState.value.copy(
-                            terminalOutput = out,
                             isRunning = false,
+                            executionState = finalState,
+                            inputPrompt = "",
                             exitCode = event.exitCode
                         )
                         onPersistTerminal(activeFile.name, out, event.exitCode)
                     }
                     is ExecutionEvent.Timeout -> {
-                        builder.append("\n[ERROR] Execution timed out after ${event.timeoutSeconds}s\n")
-                        val out = builder.toString()
+                        appendTerminalEntry(
+                            TerminalEntryType.SYSTEM,
+                            "\n[ERROR] Execution timed out after ${event.timeoutSeconds}s\n"
+                        )
+                        val out = _uiState.value.terminalOutput
                         _uiState.value = _uiState.value.copy(
-                            terminalOutput = out,
                             isRunning = false,
+                            executionState = ExecutionLifecycleState.ERROR,
+                            inputPrompt = "",
                             exitCode = -1
                         )
                         onPersistTerminal(activeFile.name, out, -1)
                     }
                     is ExecutionEvent.Cancelled -> {
-                        builder.append("\n[INTERRUPTED] Execution stopped by user.\n")
+                        if (_uiState.value.executionState != ExecutionLifecycleState.STOPPED) {
+                            appendTerminalEntry(
+                                TerminalEntryType.SYSTEM,
+                                "\n[STOPPED] Execution stopped by user.\n"
+                            )
+                        }
                         _uiState.value = _uiState.value.copy(
-                            terminalOutput = builder.toString(),
-                            isRunning = false
+                            isRunning = false,
+                            executionState = ExecutionLifecycleState.STOPPED,
+                            inputPrompt = ""
                         )
                     }
                     is ExecutionEvent.Error -> {
-                        builder.append("\n[SYSTEM ERROR] ${event.message}\n")
+                        appendTerminalEntry(
+                            TerminalEntryType.SYSTEM,
+                            "\n[SYSTEM ERROR] ${event.message}\n"
+                        )
                         _uiState.value = _uiState.value.copy(
-                            terminalOutput = builder.toString(),
                             isRunning = false,
+                            executionState = ExecutionLifecycleState.ERROR,
+                            inputPrompt = "",
                             exitCode = -1
                         )
                     }
-                    else -> {}
                 }
             }
         }
     }
 
+    fun submitTerminalInput(input: String) {
+        val state = _uiState.value
+        if (!state.isRunning) return
+        appendTerminalEntry(TerminalEntryType.STDIN, input)
+        _uiState.value = _uiState.value.copy(
+            executionState = ExecutionLifecycleState.RUNNING,
+            inputPrompt = ""
+        )
+        pythonExecutor.sendInput(input)
+    }
+
+    fun sendTerminalEof() {
+        val state = _uiState.value
+        if (!state.isRunning) return
+        appendTerminalEntry(TerminalEntryType.SYSTEM, "\n[EOF] End of input sent.\n")
+        _uiState.value = _uiState.value.copy(
+            executionState = ExecutionLifecycleState.RUNNING,
+            inputPrompt = ""
+        )
+        pythonExecutor.sendEof()
+    }
+
+    fun clearTerminal() {
+        val isRunning = _uiState.value.isRunning
+        _uiState.value = _uiState.value.copy(
+            terminalEntries = emptyList(),
+            terminalOutput = "",
+            inputPrompt = if (isRunning) _uiState.value.inputPrompt else "",
+            exitCode = if (isRunning) _uiState.value.exitCode else null,
+            executionState = if (isRunning) _uiState.value.executionState else ExecutionLifecycleState.IDLE
+        )
+    }
+
+    fun restartCode(workspaceDir: File) {
+        if (_uiState.value.isRunning) {
+            stopCode()
+        }
+        runCode(workspaceDir)
+    }
+
     fun stopCode() {
         pythonExecutor.terminateActiveExecution()
         executionJob?.cancel()
-        _uiState.value = _uiState.value.copy(isRunning = false)
+        if (_uiState.value.isRunning) {
+            appendTerminalEntry(TerminalEntryType.SYSTEM, "\n[STOPPED] Execution stopped by user.\n")
+        }
+        _uiState.value = _uiState.value.copy(
+            isRunning = false,
+            executionState = ExecutionLifecycleState.STOPPED,
+            inputPrompt = ""
+        )
     }
 
     fun proposeAiDiff(original: String, proposed: String, explanation: String) {

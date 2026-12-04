@@ -308,4 +308,35 @@ class PromptRoutingAndConversationTest {
         assertTrue("Test 7 should report empty editor: $r7", r7.contains("empty", ignoreCase = true))
         assertFalse("Test 7 must not analyze Hello, PyMentor!: $r7", r7.contains("Hello, PyMentor!"))
     }
+
+    @Test
+    fun `clicking Quiz action asks a question instead of immediately saying Nice answer`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val capturedPrompts = mutableListOf<String>()
+        val fakeEngine = object : AiInferenceEngine {
+            override val state: StateFlow<EngineState> = MutableStateFlow(EngineState.Ready)
+            override val lastMetrics: StateFlow<InferenceMetrics?> = MutableStateFlow(null)
+            override suspend fun initialize(config: EngineConfig): Result<Unit> = Result.success(Unit)
+            override suspend fun loadModel(modelPath: String, contextLength: Int): Result<Unit> = Result.success(Unit)
+            override suspend fun unloadModel(): Result<Unit> = Result.success(Unit)
+            override suspend fun cancelGeneration() {}
+            override fun generateStream(prompt: String, params: InferenceParams): Flow<TokenChunk> = flow {
+                capturedPrompts.add(prompt)
+                emit(TokenChunk("**Quick Quiz**\nWhat does `print(age)` output?", isFinished = true))
+            }
+        }
+        val orchestrator = TutorOrchestrator(fakeEngine, this, dispatcher)
+
+        orchestrator.runIdeAction(
+            AiAction.QUIZ,
+            "Quiz me on this code one question at a time.",
+            AiTutorContext(fullCode = "age = 20\nprint(age)", currentAction = AiAction.QUIZ)
+        )
+        advanceUntilIdle()
+
+        assertFalse("First Quiz tap must NOT include [QUIZ ACTIVE]", capturedPrompts[0].contains("[QUIZ ACTIVE]"))
+        val reply = orchestrator.uiState.value.messages.last { it.sender == "assistant" }.content
+        assertTrue("Quiz reply should ask a question", reply.contains("?"))
+        assertFalse("Quiz reply must not say Nice answer on first tap", reply.contains("Nice answer", ignoreCase = true))
+    }
 }

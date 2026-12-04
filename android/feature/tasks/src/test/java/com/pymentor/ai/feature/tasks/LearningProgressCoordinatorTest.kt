@@ -84,7 +84,8 @@ class LearningProgressCoordinatorTest {
         assertTrue(lockedTask is TaskSelectResult.Locked)
         assertEquals("TASK 001", coordinator.state.value.currentTaskId)
 
-        // Complete TASK 001 -> TASK 002 unlocks
+        // Complete L01 and TASK 001 -> L02 and TASK 002 unlock
+        coordinator.completeLesson("L01", quizPassed = true, practiceCompleted = true)
         coordinator.recordTaskCompletion("TASK 001", passed = true)
         val unlockedTask2 = coordinator.selectTask("TASK 002")
         assertTrue(unlockedTask2 is TaskSelectResult.Selected)

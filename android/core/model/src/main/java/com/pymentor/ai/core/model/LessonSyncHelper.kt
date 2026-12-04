@@ -34,6 +34,16 @@ object LessonSyncHelper {
         return allTasks.take(1)
     }
 
+    fun resolveTaskForLesson(
+        lessonId: String?,
+        levels: List<CurriculumLevel> = OfflineCurriculum.levels,
+        allTasks: List<TaskChallenge> = OfflineCurriculum.allTasks
+    ): TaskChallenge? {
+        if (lessonId.isNullOrBlank()) return null
+        return allTasks.firstOrNull { it.lessonId == lessonId }
+            ?: levels.flatMap { it.tasks }.firstOrNull { it.lessonId == lessonId }
+    }
+
     fun pickTargetTaskForLesson(
         lessonId: String?,
         completedTaskIds: Set<String>,
@@ -44,6 +54,9 @@ object LessonSyncHelper {
             idx <= 0 || allTasks[idx - 1].id in completedTaskIds
         }
     ): TaskChallenge? {
+        val exact = resolveTaskForLesson(lessonId, levels, allTasks)
+        if (exact != null && isTaskUnlocked(exact)) return exact
+
         val ctx = resolveContextForLesson(lessonId, levels, allTasks) ?: return null
         val candidates = ctx.relatedTasks
         if (candidates.isEmpty()) return null
@@ -63,6 +76,9 @@ object LessonSyncHelper {
         levels: List<CurriculumLevel> = OfflineCurriculum.levels,
         allTasks: List<TaskChallenge> = OfflineCurriculum.allTasks
     ): Boolean {
+        if (task.lessonId != null) {
+            return task.lessonId == lessonId
+        }
         val ctx = resolveContextForLesson(lessonId, levels, allTasks) ?: return false
         return ctx.relatedTasks.any { it.id == task.id } ||
             task.topic.equals(ctx.level.topic, ignoreCase = true)

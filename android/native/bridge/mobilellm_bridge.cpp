@@ -69,6 +69,15 @@ Java_com_pymentor_ai_runtime_MobileLlmNativeBridge_nativeGenerate(
     jclass callbackClass = env->GetObjectClass(callbackObj);
     jmethodID onTokenMethod = env->GetMethodID(callbackClass, "onToken", "(Ljava/lang/String;Z)V");
 
+    jclass stringClass = env->FindClass("java/lang/String");
+    jmethodID stringCtor = env->GetMethodID(stringClass, "<init>", "([BLjava/lang/String;)V");
+    jstring utf8Charset = env->NewStringUTF("UTF-8");
+
+    jclass globalStringClass = (jclass)env->NewGlobalRef(stringClass);
+    jstring globalCharset = (jstring)env->NewGlobalRef(utf8Charset);
+    env->DeleteLocalRef(stringClass);
+    env->DeleteLocalRef(utf8Charset);
+
     jobject globalCallback = env->NewGlobalRef(callbackObj);
 
     GenerationParams params;
@@ -78,18 +87,41 @@ Java_com_pymentor_ai_runtime_MobileLlmNativeBridge_nativeGenerate(
     bool result = MobileLlmEngine::instance().generate(
         promptStd,
         params,
-        [globalCallback, onTokenMethod](const std::string& token, bool isFinished) {
+        [globalCallback, onTokenMethod, globalStringClass, stringCtor, globalCharset](const std::string& token, bool isFinished) {
             JNIEnv* localEnv = nullptr;
-            if (g_jvm->AttachCurrentThread(&localEnv, nullptr) == JNI_OK) {
-                jstring jToken = localEnv->NewStringUTF(token.c_str());
+            bool didAttach = false;
+            jint getEnvRes = g_jvm->GetEnv((void**)&localEnv, JNI_VERSION_1_6);
+            if (getEnvRes == JNI_EDETACHED) {
+                if (g_jvm->AttachCurrentThread(&localEnv, nullptr) == JNI_OK) {
+                    didAttach = true;
+                }
+            }
+            if (localEnv != nullptr) {
+                jbyteArray bytes = localEnv->NewByteArray((jsize)token.size());
+                if (!token.empty()) {
+                    localEnv->SetByteArrayRegion(bytes, 0, (jsize)token.size(), reinterpret_cast<const jbyte*>(token.data()));
+                }
+                jstring jToken = (jstring)localEnv->NewObject(globalStringClass, stringCtor, bytes, globalCharset);
                 localEnv->CallVoidMethod(globalCallback, onTokenMethod, jToken, (jboolean)isFinished);
                 localEnv->DeleteLocalRef(jToken);
+                localEnv->DeleteLocalRef(bytes);
                 if (isFinished) {
                     localEnv->DeleteGlobalRef(globalCallback);
+                    localEnv->DeleteGlobalRef(globalStringClass);
+                    localEnv->DeleteGlobalRef(globalCharset);
+                }
+                if (didAttach) {
+                    g_jvm->DetachCurrentThread();
                 }
             }
         }
     );
+
+    if (!result) {
+        env->DeleteGlobalRef(globalCallback);
+        env->DeleteGlobalRef(globalStringClass);
+        env->DeleteGlobalRef(globalCharset);
+    }
 
     return result;
 }

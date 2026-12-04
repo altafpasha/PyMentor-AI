@@ -1577,6 +1577,35 @@ fun MainAppScaffold() {
                                 requestedLessonId = targetId
                                 requestedStepIndex = if (targetId == currentLessonId) currentLessonStep else 0
                                 navigateTo(Screen.Learn.route)
+                            },
+                            nextLessonLabel = run {
+                                val curLesson = activeLesson ?: OfflineCurriculum.allLessons.firstOrNull { it.id == currentLessonId }
+                                val isRelated = curLesson != null && LessonSyncHelper.isTaskRelatedToLesson(activeTask, curLesson.id, curriculumLevels, allTasks)
+                                if (isRelated && curLesson != null) {
+                                    val nextLes = TaskProgressionManager.getNextLesson(curLesson.id, curriculumLevels)
+                                    if (nextLes != null) "NEXT LESSON: ${nextLes.id}" else "FINISH COURSE"
+                                } else null
+                            },
+                            onContinueToNextLesson = {
+                                val curLesson = activeLesson ?: OfflineCurriculum.allLessons.firstOrNull { it.id == currentLessonId }
+                                if (curLesson != null) {
+                                    scope.launch {
+                                        progressCoordinator.completeLesson(
+                                            lessonId = curLesson.id,
+                                            quizPassed = true,
+                                            practiceCompleted = true
+                                        )
+                                        val nextLes = TaskProgressionManager.getNextLesson(curLesson.id, curriculumLevels)
+                                        if (nextLes != null) {
+                                            progressCoordinator.goToNextLesson(curLesson.id)
+                                            activeLesson = nextLes
+                                            activeModule = curriculumLevels.firstOrNull { lvl -> lvl.lessons.any { it.id == nextLes.id } }
+                                            requestedLessonId = nextLes.id
+                                            requestedStepIndex = 0
+                                        }
+                                        navigateTo(Screen.Learn.route)
+                                    }
+                                }
                             }
                         )
                     }
@@ -1608,6 +1637,10 @@ fun MainAppScaffold() {
                                 }
                             },
                             onStopCode = { ideViewModel.stopCode() },
+                            onRestartCode = { ideViewModel.restartCode(storageManager.projectsDir) },
+                            onSubmitTerminalInput = { ideViewModel.submitTerminalInput(it) },
+                            onSendTerminalEof = { ideViewModel.sendTerminalEof() },
+                            onClearTerminal = { ideViewModel.clearTerminal() },
                             onApplyAiDiff = { ideViewModel.applyAiDiff() },
                             onRejectAiDiff = { ideViewModel.rejectAiDiff() },
                             onProposeAiDiff = { orig, prop, exp -> ideViewModel.proposeAiDiff(orig, prop, exp) },
@@ -1661,6 +1694,7 @@ fun MainAppScaffold() {
                             onDraftChange = { tutorOrchestrator.updateDraftInput(it) },
                             onStopGeneration = { tutorOrchestrator.stopGeneration() },
                             onClearChat = { tutorOrchestrator.clearChat() },
+                            onRegenerate = { tutorOrchestrator.regenerateLastResponse(buildJarvisContext(AiAction.CHAT)) },
                             onNextHint = { tutorOrchestrator.incrementHintLevel() },
                             onToggleVoiceInput = {
                                 if (voiceState.isListening) {

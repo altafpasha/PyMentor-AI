@@ -68,25 +68,40 @@ object TaskProgressionManager {
         completedLessonIds: Set<String> = emptySet()
     ): List<TaskProgressionItem> {
         return allTasks.mapIndexed { index, task ->
-            val owningLevel = levels.firstOrNull { lvl -> lvl.tasks.any { it.id == task.id } }
-            val moduleUnlocked = owningLevel == null || isModuleUnlocked(owningLevel, levels, completedLessonIds)
-            val prevTaskDone = index == 0 || allTasks[index - 1].id in completedTaskIds
-
-            val status = when {
-                task.id in completedTaskIds -> TaskUnlockStatus.COMPLETED
-                moduleUnlocked && prevTaskDone -> TaskUnlockStatus.UNLOCKED
-                else -> TaskUnlockStatus.LOCKED
-            }
-            val lockReason = when {
-                status != TaskUnlockStatus.LOCKED -> null
-                !moduleUnlocked && owningLevel != null -> {
-                    val prereq = owningLevel.lessons.firstOrNull()?.let { getPrerequisiteLesson(it.id, levels) }
-                    if (prereq != null) "Complete \"${prereq.title}\" in Learn to unlock" else "Complete previous module lessons to unlock"
+            val linkedLessonId = task.lessonId
+            if (linkedLessonId != null && levels.isNotEmpty()) {
+                val lessonUnlocked = isLessonUnlocked(linkedLessonId, levels, completedLessonIds)
+                val status = when {
+                    task.id in completedTaskIds -> TaskUnlockStatus.COMPLETED
+                    lessonUnlocked -> TaskUnlockStatus.UNLOCKED
+                    else -> TaskUnlockStatus.LOCKED
                 }
-                index > 0 -> "Complete ${allTasks[index - 1].id} to unlock"
-                else -> null
+                val lockReason = if (status == TaskUnlockStatus.LOCKED) {
+                    val prereq = getPrerequisiteLesson(linkedLessonId, levels)
+                    if (prereq != null) "Complete \"${prereq.title}\" in Learn to unlock" else "Complete previous lesson to unlock"
+                } else null
+                TaskProgressionItem(task = task, status = status, lockReason = lockReason)
+            } else {
+                val owningLevel = levels.firstOrNull { lvl -> lvl.tasks.any { it.id == task.id } }
+                val moduleUnlocked = owningLevel == null || isModuleUnlocked(owningLevel, levels, completedLessonIds)
+                val prevTaskDone = index == 0 || allTasks[index - 1].id in completedTaskIds
+
+                val status = when {
+                    task.id in completedTaskIds -> TaskUnlockStatus.COMPLETED
+                    moduleUnlocked && prevTaskDone -> TaskUnlockStatus.UNLOCKED
+                    else -> TaskUnlockStatus.LOCKED
+                }
+                val lockReason = when {
+                    status != TaskUnlockStatus.LOCKED -> null
+                    !moduleUnlocked && owningLevel != null -> {
+                        val prereq = owningLevel.lessons.firstOrNull()?.let { getPrerequisiteLesson(it.id, levels) }
+                        if (prereq != null) "Complete \"${prereq.title}\" in Learn to unlock" else "Complete previous module lessons to unlock"
+                    }
+                    index > 0 -> "Complete ${allTasks[index - 1].id} to unlock"
+                    else -> null
+                }
+                TaskProgressionItem(task = task, status = status, lockReason = lockReason)
             }
-            TaskProgressionItem(task = task, status = status, lockReason = lockReason)
         }
     }
 
@@ -111,6 +126,10 @@ object TaskProgressionManager {
         val index = allTasks.indexOfFirst { it.id == taskId }
         if (index == -1) return false
         if (taskId in completedTaskIds) return true
+        val task = allTasks[index]
+        if (task.lessonId != null && levels.isNotEmpty()) {
+            return isLessonUnlocked(task.lessonId!!, levels, completedLessonIds)
+        }
         val owningLevel = levels.firstOrNull { lvl -> lvl.tasks.any { it.id == taskId } }
         val moduleUnlocked = owningLevel == null || isModuleUnlocked(owningLevel, levels, completedLessonIds)
         if (!moduleUnlocked) return false

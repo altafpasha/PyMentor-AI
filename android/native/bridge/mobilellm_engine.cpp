@@ -70,6 +70,16 @@ NativeMetrics MobileLlmEngine::getMetrics() const {
     return lastMetrics_;
 }
 
+static std::string utf8SafePrefix(const std::string& s, size_t maxBytes) {
+    if (s.size() <= maxBytes) return s;
+    size_t len = maxBytes;
+    // Back up if we landed in the middle of a multi-byte UTF-8 continuation byte (10xxxxxx)
+    while (len > 0 && (static_cast<unsigned char>(s[len]) & 0xC0) == 0x80) {
+        --len;
+    }
+    return s.substr(0, len);
+}
+
 static std::string toLowerCopy(const std::string& s) {
     std::string out = s;
     std::transform(out.begin(), out.end(), out.begin(),
@@ -193,17 +203,60 @@ static std::string buildConversationalPythonAnswer(
         return best;
     };
 
+    // 0. Casual greetings, small talk, Jarvis capabilities, fun facts, and learning encouragement
+    if (q == "hi" || q == "hello" || q == "hey" || q == "yo" || q == "sup" ||
+        q == "hii" || q == "hiii" || q == "heyy" ||
+        q.rfind("hi ", 0) == 0 || q.rfind("hello ", 0) == 0 || q.rfind("hey ", 0) == 0 ||
+        q.find("good morning") != std::string::npos ||
+        q.find("good afternoon") != std::string::npos ||
+        q.find("good evening") != std::string::npos) {
+        return "Hey! Welcome back. What would you like to learn or practice in Python today?";
+    }
+
+    if (q.find("how are you") != std::string::npos || q.find("how r u") != std::string::npos ||
+        q.find("how's it going") != std::string::npos || q.find("hows it going") != std::string::npos ||
+        q.find("whats up") != std::string::npos || q.find("what's up") != std::string::npos) {
+        return "I'm doing great, thanks for asking! Ready to help you learn and practice Python whenever you are. How is your coding going today?";
+    }
+
+    if (q == "thanks" || q == "thank you" || q == "thx" || q == "ty") {
+        return "You're welcome! Let me know whenever you want to explore another Python concept or debug some code.";
+    }
+
+    if (q == "bye" || q == "goodbye" || q == "see you") {
+        return "See you next time! Keep practicing a little Python each day—you're making steady progress.";
+    }
+
+    if (q.find("what did you learn") != std::string::npos || q.find("who are you") != std::string::npos ||
+        q.find("what are you") != std::string::npos || q.find("what can you do") != std::string::npos) {
+        return "I'm Jarvis, your offline Python mentor inside PyMentor! I don't have personal experiences or memories outside our chat, "
+               "but I can explain Python concepts, walk through your editor code, help debug errors, give task hints, and quiz you anytime.";
+    }
+
+    if (q.find("something interesting") != std::string::npos || q.find("fun fact") != std::string::npos ||
+        q.find("interesting fact") != std::string::npos) {
+        return "Here's a neat fact: Python wasn't named after the snake! Guido van Rossum named it after the British comedy group *Monty Python's Flying Circus* because he wanted a short, unique, slightly playful name.";
+    }
+
+    if (q.find("frustrated") != std::string::npos || q.find("struggling") != std::string::npos ||
+        q.find("overwhelmed") != std::string::npos || q.find("too hard") != std::string::npos ||
+        q.find("give up") != std::string::npos || q.find("confused") != std::string::npos) {
+        return "That's completely normal—everyone hits frustrating moments when learning to code! Let's slow down and take one tiny piece at a time. "
+               "Tell me which part feels confusing (like loops, variables, or an error), and we'll break it down together with a simple example.";
+    }
+
     // 1. Debug / code help explicitly requested by user
     if (q.find("debug") != std::string::npos || q.find("fix my code") != std::string::npos ||
+        q.find("fix this error") != std::string::npos || q.find("why is my code failing") != std::string::npos ||
         q.find("not working") != std::string::npos || q.find("my code") != std::string::npos) {
         if (!compilerErrors.empty()) {
             return "I checked your terminal error output:\n\n"
-                   "```\n" + compilerErrors.substr(0, std::min<size_t>(compilerErrors.size(), 220)) + "\n```\n\n"
+                   "```\n" + utf8SafePrefix(compilerErrors, 220) + "\n```\n\n"
                    "Check the line mentioned in the error for misspelled names, missing colons (`:`), or mismatched quotes and parentheses, then run your code again.";
         }
         if (!targetCode.empty()) {
             return "I looked at your current editor code:\n\n"
-                   "```python\n" + targetCode.substr(0, std::min<size_t>(targetCode.size(), 240)) + "\n```\n\n"
+                   "```python\n" + utf8SafePrefix(targetCode, 240) + "\n```\n\n"
                    "Tap **Run** so we can inspect any actual output or error, or tell me which line isn't behaving the way you expect.";
         }
         return "Your editor doesn't have any code or error output right now. Paste or write the Python snippet you want to debug, and I'll walk through it with you.";
@@ -306,9 +359,6 @@ static std::string buildConversationalPythonAnswer(
                "```python\nname = \"PyMentor\"\nprint(\"Hello,\", name)\n```\n\n"
                "Would you like to try variables first, or ask about a specific topic?";
     }
-    if (q == "hi" || q == "hello" || q == "hey" || q.rfind("hi ", 0) == 0 || q.rfind("hello ", 0) == 0 || q.rfind("hey ", 0) == 0) {
-        return "Hey! I'm Jarvis, your Python mentor. Ask me any Python question—like variables, functions, lists, or debugging—and we'll tackle it step by step.";
-    }
 
     // 9. Variables
     if (q.find("variable") != std::string::npos) {
@@ -377,10 +427,8 @@ static std::string buildConversationalPythonAnswer(
                "```python\nclass Dog:\n    def speak(self):\n        return \"Woof!\"\n```";
     }
 
-    // 17. Fallback for any other specific user question — echo/address what they asked without forcing loops
-    return "Great question about \"" + userMsg.substr(0, std::min<size_t>(userMsg.size(), 80)) + "\". "
-           "In Python, you can explore this by breaking the idea into small, testable steps in your editor. "
-           "Tell me if you'd like a quick code example or a simpler explanation!";
+    // 17. Fallback for general non-Python or open-ended conversation — respond naturally without forcing Python lessons
+    return "I'm here to help! Feel free to ask a Python question, share a concept you're curious about, or let me know if you want to look at your code or current task.";
 }
 
 struct LiveCodeAnalysis {
@@ -654,7 +702,7 @@ static std::string buildStructuredResponse(const std::string& prompt) {
         if (!analysis.printLines.empty()) {
             summary += "• **Output:** Calls `" + analysis.printLines.front() + "` to display output.\n";
         } else if (!analysis.firstNonCommentLine.empty()) {
-            summary += "• **Focus:** `" + analysis.firstNonCommentLine.substr(0, std::min<size_t>(analysis.firstNonCommentLine.size(), 60)) + "`\n";
+            summary += "• **Focus:** `" + utf8SafePrefix(analysis.firstNonCommentLine, 60) + "`\n";
         }
         summary += "\nPython executes each statement in your editor from top to bottom.";
         return summary;
@@ -673,7 +721,7 @@ static std::string buildStructuredResponse(const std::string& prompt) {
         if (analysis.hasMissingColon) {
             return "**Hint (Line " + std::to_string(analysis.missingColonLine) + ")**\nCheck the end of your header statement on line " + std::to_string(analysis.missingColonLine) + "—Python requires a `:` before an indented block.";
         }
-        return "**Hint for your " + targetLabel + "**\nTrace `" + analysis.firstNonCommentLine.substr(0, std::min<size_t>(analysis.firstNonCommentLine.size(), 50)) + "` line by line and tap **RUN** to compare the actual output.";
+        return "**Hint for your " + targetLabel + "**\nTrace `" + utf8SafePrefix(analysis.firstNonCommentLine, 50) + "` line by line and tap **RUN** to compare the actual output.";
     }
 
     if (systemLower.find("[action: debug]") != std::string::npos) {
@@ -711,10 +759,10 @@ static std::string buildStructuredResponse(const std::string& prompt) {
             }
             return "1. **What is happening:** Execution output was captured for your " + targetLabel + ".\n"
                    "2. **Why it happens:** Review the printed output against what you expected.\n"
-                   "3. **How to fix it:** Adjust the expression in `" + analysis.firstNonCommentLine.substr(0, std::min<size_t>(analysis.firstNonCommentLine.size(), 50)) + "` and run again.";
+                   "3. **How to fix it:** Adjust the expression in `" + utf8SafePrefix(analysis.firstNonCommentLine, 50) + "` and run again.";
         }
         return "**Static Analysis of your " + targetLabel + "**\n\n"
-               "No obvious syntax errors detected around `" + analysis.firstNonCommentLine.substr(0, std::min<size_t>(analysis.firstNonCommentLine.size(), 50)) + "`.\n"
+               "No obvious syntax errors detected around `" + utf8SafePrefix(analysis.firstNonCommentLine, 50) + "`.\n"
                "Tap **RUN** to execute your code and inspect any runtime output.";
     }
 
@@ -766,12 +814,14 @@ static std::string buildStructuredResponse(const std::string& prompt) {
                    "• **Next step:** Assign `" + analysis.undefinedVarName + "` above that line and tap **RUN**.";
         }
         return "**Code Review (" + targetLabel + ")**\n\n"
-               "• **Correctness:** Your code (`" + analysis.firstNonCommentLine.substr(0, std::min<size_t>(analysis.firstNonCommentLine.size(), 50)) + "`) looks structurally valid.\n"
+               "• **Correctness:** Your code (`" + utf8SafePrefix(analysis.firstNonCommentLine, 50) + "`) looks structurally valid.\n"
                "• **Readability:** Keep variable names descriptive (`snake_case`) and tap **RUN** to verify output.";
     }
 
     if (systemLower.find("[action: quiz]") != std::string::npos) {
-        if (systemLower.find("[quiz active]") != std::string::npos && !userMsg.empty()) {
+        if (systemLower.find("[quiz active]") != std::string::npos &&
+            userLower.find("quiz") == std::string::npos &&
+            !userMsg.empty()) {
             return "**Quiz Feedback**\n\nNice answer! Keep testing your understanding in the editor and tap **RUN** to verify.";
         }
         if (analysis.isEmpty) {
@@ -786,12 +836,16 @@ static std::string buildStructuredResponse(const std::string& prompt) {
         if (analysis.hasLoop) {
             return "**Quick Quiz (on your code)**\n\nLooking at your loop (`" + analysis.firstNonCommentLine + "`), how many times will the indented body execute?";
         }
-        return "**Quick Quiz (on your code)**\n\nLooking at your " + targetLabel + " (`" + analysis.firstNonCommentLine.substr(0, std::min<size_t>(analysis.firstNonCommentLine.size(), 50)) + "`), what exact output will Python display when you run it?";
+        return "**Quick Quiz (on your code)**\n\nLooking at your " + targetLabel + " (`" + utf8SafePrefix(analysis.firstNonCommentLine, 50) + "`), what exact output will Python display when you run it?";
     }
 
     // Casual greeting / social message: NEVER emit code, lessons, or exercises
-    if (systemLower.find("do not include any code blocks") != std::string::npos) {
-        return "Hey! Ready to learn some Python? You can ask me a question, share code to explain or debug, or we can work through a challenge together.";
+    if (systemLower.find("do not include any code blocks") != std::string::npos ||
+        systemLower.find("do not explain any editor code") != std::string::npos) {
+        if (userLower.find("how are you") != std::string::npos || userLower.find("how r u") != std::string::npos) {
+            return "I'm doing great, thanks for asking! Ready to help you learn Python. How is your learning going today?";
+        }
+        return "Hey! Welcome back. What would you like to learn or practice in Python today?";
     }
 
     // Mode fallbacks for TutorChatScreen

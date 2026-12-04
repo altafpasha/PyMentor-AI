@@ -84,6 +84,10 @@ fun MobileIdeScreen(
     onReplaceNext: () -> Unit = {},
     onRunCode: () -> Unit,
     onStopCode: () -> Unit,
+    onRestartCode: () -> Unit = {},
+    onSubmitTerminalInput: (String) -> Unit = {},
+    onSendTerminalEof: () -> Unit = {},
+    onClearTerminal: () -> Unit = {},
     onApplyAiDiff: () -> Unit,
     onRejectAiDiff: () -> Unit,
     onProposeAiDiff: (String, String, String) -> Unit = { _, _, _ -> },
@@ -101,21 +105,25 @@ fun MobileIdeScreen(
     var showSearchBar by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var aiInputFocused by remember { mutableStateOf(false) }
+    var terminalInputFocused by remember { mutableStateOf(false) }
 
     val isImeVisible = WindowInsets.isImeVisible
     var wasImeVisible by remember { mutableStateOf(isImeVisible) }
 
-    // Auto-collapse bottom workspace when the keyboard opens for coding
+    // Auto-collapse bottom workspace when the keyboard opens for coding (not terminal/AI input)
     LaunchedEffect(isImeVisible) {
-        if (isImeVisible && !wasImeVisible && !aiInputFocused) {
+        if (isImeVisible && !wasImeVisible && !aiInputFocused && !terminalInputFocused) {
             activePanel = IdeWorkspacePanel.NONE
+        }
+        if (!isImeVisible) {
+            terminalInputFocused = false
         }
         wasImeVisible = isImeVisible
     }
 
-    // Automatically surface TERMINAL when code execution starts
-    LaunchedEffect(state.isRunning) {
-        if (state.isRunning && activePanel == IdeWorkspacePanel.NONE) {
+    // Automatically surface TERMINAL when code execution starts or waits for input
+    LaunchedEffect(state.isRunning, state.isWaitingForInput) {
+        if ((state.isRunning || state.isWaitingForInput) && activePanel == IdeWorkspacePanel.NONE) {
             activePanel = IdeWorkspacePanel.TERMINAL
         }
     }
@@ -127,7 +135,9 @@ fun MobileIdeScreen(
         modifier = modifier
             .fillMaxSize()
             .background(PyBackground)
-            .padding(bottom = com.pymentor.ai.ui.components.LocalFloatingBottomNavHeight.current)
+            .padding(
+                bottom = if (isImeVisible) 0.dp else com.pymentor.ai.ui.components.LocalFloatingBottomNavHeight.current
+            )
     ) {
         // Compact Editor-First Top Toolbar
         if (!activeLessonLabel.isNullOrBlank() && !isImeVisible) {
@@ -450,6 +460,7 @@ fun MobileIdeScreen(
                             .onFocusChanged { focusState ->
                                 if (focusState.isFocused) {
                                     aiInputFocused = false
+                                    terminalInputFocused = false
                                     if (isImeVisible && activePanel != IdeWorkspacePanel.NONE) {
                                         activePanel = IdeWorkspacePanel.NONE
                                     }
@@ -490,7 +501,11 @@ fun MobileIdeScreen(
         // - When collapsed & keyboard closed: minimal 32.dp tab strip (OUTPUT | TERMINAL | PROBLEMS | AI)
         // - When open: compact proportional panel with expand/collapse controls
         if (activePanel != IdeWorkspacePanel.NONE) {
-            val panelMaxHeight = if (isPanelExpanded) 300.dp else 190.dp
+            val panelMaxHeight = when {
+                isPanelExpanded -> 340.dp
+                activePanel == IdeWorkspacePanel.TERMINAL || activePanel == IdeWorkspacePanel.OUTPUT -> 240.dp
+                else -> 190.dp
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -628,6 +643,15 @@ fun MobileIdeScreen(
                             onStopExecution = onStopCode,
                             isRunning = state.isRunning,
                             exitCode = state.exitCode,
+                            entries = if (activePanel == IdeWorkspacePanel.PROBLEMS) emptyList() else state.terminalEntries,
+                            executionState = state.executionState,
+                            inputPrompt = state.inputPrompt,
+                            interactive = activePanel != IdeWorkspacePanel.PROBLEMS,
+                            onSubmitInput = onSubmitTerminalInput,
+                            onSendEof = onSendTerminalEof,
+                            onClearTerminal = onClearTerminal,
+                            onRestartExecution = onRestartCode,
+                            onInputFocusChanged = { focused -> terminalInputFocused = focused },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)

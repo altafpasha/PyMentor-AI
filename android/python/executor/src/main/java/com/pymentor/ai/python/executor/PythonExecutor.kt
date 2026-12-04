@@ -9,9 +9,12 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import java.io.BufferedReader
+import java.io.BufferedWriter
 import java.io.File
 import java.io.InputStreamReader
+import java.io.OutputStreamWriter
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 interface PythonExecutor {
@@ -28,6 +31,10 @@ interface PythonExecutor {
         workspaceDir: File,
         timeoutSeconds: Long = 10
     ): Flow<ExecutionEvent>
+
+    fun sendInput(input: String) {}
+
+    fun sendEof() {}
 
     fun terminateActiveExecution()
 }
@@ -57,6 +64,8 @@ class DefaultPythonExecutor(
     }
 
     private val currentProcessRef = AtomicReference<Process?>(null)
+    private val currentStdinWriterRef = AtomicReference<BufferedWriter?>(null)
+    private val isCancelled = AtomicBoolean(false)
 
     override fun executeScript(
         code: String,
@@ -118,32 +127,48 @@ class DefaultPythonExecutor(
             val env = pb.environment()
             env["PYTHONUNBUFFERED"] = "1"
             env["PYTHONDONTWRITEBYTECODE"] = "1"
+            env["PYTHONIOENCODING"] = "utf-8"
 
+            isCancelled.set(false)
             process = pb.start()
             currentProcessRef.set(process)
+            currentStdinWriterRef.set(
+                BufferedWriter(OutputStreamWriter(process!!.outputStream, Charsets.UTF_8))
+            )
+
+            val timedOut = AtomicBoolean(false)
 
             // Stdout reader
             val stdoutJob = launch(ioDispatcher) {
-                val reader = BufferedReader(InputStreamReader(process!!.inputStream))
-                var line: String? = null
-                while (isActive && reader.readLine().also { line = it } != null) {
-                    send(ExecutionEvent.StdOut(line!!))
+                try {
+                    val reader = BufferedReader(InputStreamReader(process!!.inputStream, Charsets.UTF_8))
+                    var line: String? = null
+                    while (isActive && reader.readLine().also { line = it } != null) {
+                        send(ExecutionEvent.StdOut(line!!))
+                    }
+                } catch (_: Exception) {
+                    // Stream closed on process termination/cancellation
                 }
             }
 
             // Stderr reader
             val stderrJob = launch(ioDispatcher) {
-                val reader = BufferedReader(InputStreamReader(process!!.errorStream))
-                var line: String? = null
-                while (isActive && reader.readLine().also { line = it } != null) {
-                    send(ExecutionEvent.StdErr(line!!))
+                try {
+                    val reader = BufferedReader(InputStreamReader(process!!.errorStream, Charsets.UTF_8))
+                    var line: String? = null
+                    while (isActive && reader.readLine().also { line = it } != null) {
+                        send(ExecutionEvent.StdErr(line!!))
+                    }
+                } catch (_: Exception) {
+                    // Stream closed on process termination/cancellation
                 }
             }
 
             // Timeout watchdog
             val watchdogJob = launch(ioDispatcher) {
                 delay(timeoutSeconds * 1000)
-                if (process!!.isAlive) {
+                if (process!!.isAlive && !isCancelled.get()) {
+                    timedOut.set(true)
                     process!!.destroyForcibly()
                     send(ExecutionEvent.Timeout(timeoutSeconds))
                 }
@@ -154,12 +179,19 @@ class DefaultPythonExecutor(
                 process!!.waitFor(timeoutSeconds, TimeUnit.SECONDS)
             }
 
+            if (!exited && !isCancelled.get() && timedOut.compareAndSet(false, true)) {
+                process!!.destroyForcibly()
+                send(ExecutionEvent.Timeout(timeoutSeconds))
+            }
+
             watchdogJob.cancel()
             stdoutJob.join()
             stderrJob.join()
 
             val duration = System.currentTimeMillis() - startTime
-            if (exited) {
+            if (isCancelled.get()) {
+                send(ExecutionEvent.Cancelled)
+            } else if (exited && !timedOut.get()) {
                 val exitCode = process!!.exitValue()
                 send(ExecutionEvent.Completed(exitCode, duration))
             }
@@ -170,12 +202,37 @@ class DefaultPythonExecutor(
         } catch (e: Exception) {
             send(ExecutionEvent.Error(e.localizedMessage ?: "Process execution failed", e))
         } finally {
+            try { currentStdinWriterRef.getAndSet(null)?.close() } catch (_: Exception) {}
             process?.destroyForcibly()
             currentProcessRef.compareAndSet(process, null)
         }
     }.flowOn(ioDispatcher)
 
+    override fun sendInput(input: String) {
+        val writer = currentStdinWriterRef.get() ?: return
+        try {
+            synchronized(writer) {
+                writer.write(input)
+                writer.newLine()
+                writer.flush()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun sendEof() {
+        val writer = currentStdinWriterRef.getAndSet(null) ?: return
+        try {
+            synchronized(writer) {
+                writer.close()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     override fun terminateActiveExecution() {
+        isCancelled.set(true)
+        try { currentStdinWriterRef.getAndSet(null)?.close() } catch (_: Exception) {}
         val proc = currentProcessRef.getAndSet(null)
         proc?.destroyForcibly()
     }

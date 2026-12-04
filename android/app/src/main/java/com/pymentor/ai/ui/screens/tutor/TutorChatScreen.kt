@@ -40,6 +40,7 @@ import com.pymentor.ai.ui.components.*
 import com.pymentor.ai.ui.theme.*
 import com.pymentor.ai.voice.VoiceUiState
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TutorChatScreen(
     state: TutorChatState,
@@ -53,6 +54,7 @@ fun TutorChatScreen(
     onModeChange: (TutorMode) -> Unit,
     onStopGeneration: () -> Unit,
     onClearChat: () -> Unit,
+    onRegenerate: (() -> Unit)? = null,
     onNextHint: () -> Unit,
     onToggleVoiceInput: () -> Unit = {},
     onOpenVoiceAssistant: () -> Unit = {},
@@ -64,11 +66,64 @@ fun TutorChatScreen(
 ) {
     val listState = rememberLazyListState()
     var localDraft by remember(state.draftInput) { mutableStateOf(state.draftInput) }
+    var showClearConfirm by remember { mutableStateOf(false) }
+    var expandContext by remember { mutableStateOf(false) }
+    var expandModelName by remember { mutableStateOf(false) }
+    var showAllQuickActions by remember { mutableStateOf(false) }
+    val isImeVisible = WindowInsets.isImeVisible
+    val isNearBottom by remember {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            if (total == 0) true
+            else {
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible >= (total - 2).coerceAtLeast(0)
+            }
+        }
+    }
 
-    LaunchedEffect(state.messages.size) {
+    LaunchedEffect(state.messages.size, isImeVisible) {
         if (state.messages.isNotEmpty()) {
             listState.animateScrollToItem(state.messages.size - 1)
         }
+    }
+
+    LaunchedEffect(state.messages.lastOrNull()?.content?.length) {
+        if (state.messages.isNotEmpty() && isNearBottom) {
+            listState.scrollToItem(state.messages.size - 1)
+        }
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            containerColor = PyCardBackground,
+            onDismissRequest = { showClearConfirm = false },
+            title = {
+                Text("Clear conversation?", style = PyTypography.headlineMedium, color = PyTextPrimary)
+            },
+            text = {
+                Text(
+                    "This will clear the current chat history and start a fresh session.",
+                    style = PyTypography.bodyMedium,
+                    color = PyTextSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearConfirm = false
+                        onClearChat()
+                    }
+                ) {
+                    Text("Clear", color = PyStatusError, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("Cancel", color = PyTextSecondary)
+                }
+            }
+        )
     }
 
     val displayedModes = remember {
@@ -89,33 +144,28 @@ fun TutorChatScreen(
             .fillMaxSize()
             .background(PyBackground)
     ) {
-        // Compact Technical AI Chat Header
+        // Responsive 2-Row Technical AI Chat Header (zero horizontal clipping on narrow displays)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(PyBackgroundSecondary)
                 .border(1.dp, PySurfaceBorderSubtle)
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "JARVIS AI MENTOR",
-                        style = PyTypography.headlineMedium,
-                        color = PyTextPrimary
-                    )
-                    Text(
-                        text = (activeModelName ?: "NO MODEL LOADED").uppercase(),
-                        style = PyTypography.labelSmall,
-                        color = PyTextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = "JARVIS AI MENTOR",
+                    style = PyTypography.headlineMedium,
+                    color = PyTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -127,7 +177,7 @@ fun TutorChatScreen(
                                 .background(PyAccentContainer)
                                 .border(1.dp, PyAccentText.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
                                 .clickable { onOpenVoiceAssistant() }
-                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             Text(
                                 text = "VOICE",
@@ -139,7 +189,7 @@ fun TutorChatScreen(
                         }
                     }
                     if (voiceState.isSpeaking) {
-                        IconButton(onClick = onStopSpeaking, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = onStopSpeaking, modifier = Modifier.size(34.dp)) {
                             Icon(
                                 Icons.Default.VolumeOff,
                                 contentDescription = "Stop speaking",
@@ -148,25 +198,8 @@ fun TutorChatScreen(
                             )
                         }
                     }
-                    val statusLabel = when {
-                        state.isGenerating -> "GENERATING"
-                        isModelReady -> "OFFLINE READY"
-                        else -> "UNLOADED"
-                    }
-                    val statusColor = when {
-                        state.isGenerating -> PySignalOrange
-                        isModelReady -> PyStatusSuccess
-                        else -> PyTextMuted
-                    }
-                    PulsingStatusDot(color = statusColor, isPulsing = state.isGenerating || isModelReady)
-                    Text(
-                        text = statusLabel,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        color = statusColor
-                    )
                     if (state.messages.isNotEmpty()) {
-                        IconButton(onClick = onClearChat, modifier = Modifier.size(30.dp)) {
+                        IconButton(onClick = { showClearConfirm = true }, modifier = Modifier.size(34.dp)) {
                             Icon(
                                 Icons.Default.DeleteSweep,
                                 contentDescription = "New Conversation",
@@ -178,8 +211,48 @@ fun TutorChatScreen(
                 }
             }
 
+            val statusLabel = when {
+                state.isGenerating -> "GENERATING"
+                isModelReady -> "OFFLINE READY"
+                else -> "UNLOADED"
+            }
+            val statusColor = when {
+                state.isGenerating -> PySignalOrange
+                isModelReady -> PyStatusSuccess
+                else -> PyTextMuted
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = (activeModelName ?: "NO MODEL LOADED").uppercase(),
+                    style = PyTypography.labelSmall,
+                    color = PyTextSecondary,
+                    maxLines = if (expandModelName) 3 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .clickable { expandModelName = !expandModelName }
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    PulsingStatusDot(color = statusColor, isPulsing = state.isGenerating || isModelReady)
+                    Text(
+                        text = statusLabel,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = statusColor
+                    )
+                }
+            }
+
             if (state.isGenerating) {
-                Spacer(modifier = Modifier.height(6.dp))
                 SignalWave(isActive = true)
             }
         }
@@ -221,7 +294,7 @@ fun TutorChatScreen(
             }
         }
 
-        // Context Awareness Strip + Quick JARVIS Capabilities
+        // Context Awareness Strip (wraps up to 2 lines, tap to view full text)
         if (contextSummary.isNotBlank()) {
             Row(
                 modifier = Modifier
@@ -230,6 +303,7 @@ fun TutorChatScreen(
                     .clip(RoundedCornerShape(8.dp))
                     .background(PyCardElevated)
                     .border(1.dp, PySurfaceBorderSubtle, RoundedCornerShape(8.dp))
+                    .clickable { expandContext = !expandContext }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -244,9 +318,17 @@ fun TutorChatScreen(
                     text = contextSummary,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.sp,
+                    lineHeight = 14.sp,
                     color = PyTextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = if (expandContext) 6 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = if (expandContext) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expandContext) "Collapse context" else "Expand context",
+                    tint = PyTextMuted,
+                    modifier = Modifier.size(14.dp)
                 )
             }
         }
@@ -284,7 +366,7 @@ fun TutorChatScreen(
             }
         }
 
-        // Quick JARVIS Capability Chips
+        // Quick JARVIS Capability Chips (scrollable row with expand-all FlowRow option)
         val quickActions = remember {
             listOf(
                 Triple("Explain Code", TutorMode.EXPLAIN, "Explain my current code step-by-step."),
@@ -294,35 +376,101 @@ fun TutorChatScreen(
                 Triple("Summarize Progress", TutorMode.ASK, "Summarize my learning progress and suggest what to focus on next.")
             )
         }
-        LazyRow(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            items(quickActions, key = { it.first }) { (label, mode, prompt) ->
-                val chipEnabled = !state.isGenerating
-                Box(
+        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "QUICK ACTIONS",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PyTextMuted,
+                    letterSpacing = 0.8.sp
+                )
+                Text(
+                    text = if (showAllQuickActions) "LESS ▴" else "ALL ▾",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PyAccentText,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (chipEnabled) PyAccentContainer else PyDisabledBackground)
-                        .border(
-                            1.dp,
-                            if (chipEnabled) PyAccentText.copy(alpha = 0.40f) else PyDisabledBorder,
-                            RoundedCornerShape(6.dp)
-                        )
-                        .clickable(enabled = chipEnabled) {
-                            onModeChange(mode)
-                            onSendMessage(prompt)
-                        }
-                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { showAllQuickActions = !showAllQuickActions }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+            if (showAllQuickActions) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = label,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (chipEnabled) PyAccentText else PyDisabledText
-                    )
+                    quickActions.forEach { (label, mode, prompt) ->
+                        val chipEnabled = !state.isGenerating
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (chipEnabled) PyAccentContainer else PyDisabledBackground)
+                                .border(
+                                    1.dp,
+                                    if (chipEnabled) PyAccentText.copy(alpha = 0.40f) else PyDisabledBorder,
+                                    RoundedCornerShape(6.dp)
+                                )
+                                .clickable(enabled = chipEnabled) {
+                                    onModeChange(mode)
+                                    onSendMessage(prompt)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (chipEnabled) PyAccentText else PyDisabledText
+                            )
+                        }
+                    }
+                }
+            } else {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(quickActions, key = { it.first }) { (label, mode, prompt) ->
+                        val chipEnabled = !state.isGenerating
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (chipEnabled) PyAccentContainer else PyDisabledBackground)
+                                .border(
+                                    1.dp,
+                                    if (chipEnabled) PyAccentText.copy(alpha = 0.40f) else PyDisabledBorder,
+                                    RoundedCornerShape(6.dp)
+                                )
+                                .clickable(enabled = chipEnabled) {
+                                    onModeChange(mode)
+                                    onSendMessage(prompt)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (chipEnabled) PyAccentText else PyDisabledText
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -357,6 +505,8 @@ fun TutorChatScreen(
         }
 
         // Messages List
+        val distinctMessages = remember(state.messages) { state.messages.distinctBy { it.id } }
+        val lastAssistantId = distinctMessages.lastOrNull { it.sender == "assistant" }?.id
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -371,14 +521,15 @@ fun TutorChatScreen(
                 }
             }
 
-            items(state.messages, key = { it.id }) { message ->
+            items(distinctMessages, key = { it.id }) { message ->
                 MessageBubble(
                     message = message,
                     onInsertCode = onInsertCodeToIde,
                     onExplainCode = { code ->
                         onModeChange(TutorMode.EXPLAIN)
                         onSendMessage("Explain this code:\n```python\n$code\n```")
-                    }
+                    },
+                    onRegenerate = if (message.id == lastAssistantId && !state.isGenerating) onRegenerate else null
                 )
             }
         }
@@ -463,7 +614,7 @@ fun TutorChatScreen(
                     start = 10.dp,
                     top = 7.dp,
                     end = 10.dp,
-                    bottom = 7.dp + com.pymentor.ai.ui.components.LocalFloatingBottomNavHeight.current
+                    bottom = if (isImeVisible) 7.dp else 7.dp + com.pymentor.ai.ui.components.LocalFloatingBottomNavHeight.current
                 ),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -575,7 +726,8 @@ fun TutorChatScreen(
 fun MessageBubble(
     message: ChatMessage,
     onInsertCode: ((String) -> Unit)? = null,
-    onExplainCode: ((String) -> Unit)? = null
+    onExplainCode: ((String) -> Unit)? = null,
+    onRegenerate: (() -> Unit)? = null
 ) {
     val isUser = message.sender == "user"
     val clipboard = LocalClipboardManager.current
@@ -644,6 +796,40 @@ fun MessageBubble(
                                 style = PyTypography.bodyMedium.copy(lineHeight = 20.sp),
                                 color = PyTextPrimary
                             )
+                        }
+                    }
+                    if (!message.isStreaming && cleanAnswer.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .clickable { clipboard.setText(AnnotatedString(cleanAnswer)) }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy response", tint = PyTextMuted, modifier = Modifier.size(12.dp))
+                                Text("COPY", fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = PyTextMuted)
+                            }
+                            if (onRegenerate != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .clickable { onRegenerate() }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = "Regenerate", tint = PyAccentText, modifier = Modifier.size(12.dp))
+                                    Text("REGENERATE", fontFamily = FontFamily.Monospace, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = PyAccentText)
+                                }
+                            }
                         }
                     }
                 }

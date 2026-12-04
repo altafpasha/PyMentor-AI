@@ -6,27 +6,46 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pymentor.ai.feature.ide.TerminalEntry
+import com.pymentor.ai.feature.ide.TerminalEntryType
+import com.pymentor.ai.python.executor.ExecutionLifecycleState
 import com.pymentor.ai.ui.theme.*
 
 /**
@@ -473,88 +492,340 @@ fun PyTerminalConsole(
     onStopExecution: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     isRunning: Boolean = false,
-    exitCode: Int? = null
+    exitCode: Int? = null,
+    entries: List<TerminalEntry> = emptyList(),
+    executionState: ExecutionLifecycleState = if (isRunning) ExecutionLifecycleState.RUNNING else ExecutionLifecycleState.IDLE,
+    inputPrompt: String = "",
+    interactive: Boolean = false,
+    onSubmitInput: ((String) -> Unit)? = null,
+    onSendEof: (() -> Unit)? = null,
+    onClearTerminal: (() -> Unit)? = null,
+    onRestartExecution: (() -> Unit)? = null,
+    onInputFocusChanged: ((Boolean) -> Unit)? = null
 ) {
+    var inputText by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+
+    val effectiveState = if (isRunning && executionState == ExecutionLifecycleState.IDLE) {
+        ExecutionLifecycleState.RUNNING
+    } else {
+        executionState
+    }
+    val isWaitingForInput = effectiveState == ExecutionLifecycleState.WAITING_FOR_INPUT
+    val canAcceptInput = effectiveState == ExecutionLifecycleState.RUNNING || isWaitingForInput
+
+    LaunchedEffect(entries.size, entries.lastOrNull()?.text, output.length, effectiveState) {
+        if (entries.isNotEmpty()) {
+            listState.animateScrollToItem(entries.lastIndex)
+        }
+    }
+
+    val statusLabel = when (effectiveState) {
+        ExecutionLifecycleState.IDLE -> "IDLE"
+        ExecutionLifecycleState.RUNNING -> "RUNNING"
+        ExecutionLifecycleState.WAITING_FOR_INPUT -> "WAITING FOR INPUT"
+        ExecutionLifecycleState.COMPLETED -> "COMPLETED"
+        ExecutionLifecycleState.ERROR -> "ERROR"
+        ExecutionLifecycleState.STOPPED -> "STOPPED"
+    }
+
+    val statusColor = when (effectiveState) {
+        ExecutionLifecycleState.RUNNING -> PySignalOrange
+        ExecutionLifecycleState.WAITING_FOR_INPUT -> PySoftAmber
+        ExecutionLifecycleState.COMPLETED -> PyStatusSuccess
+        ExecutionLifecycleState.ERROR -> PyStatusError
+        ExecutionLifecycleState.STOPPED -> PyTextMuted
+        ExecutionLifecycleState.IDLE -> PyTextMuted
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(PyTerminalSurface)
-            .border(1.dp, PySurfaceBorder, RoundedCornerShape(14.dp))
-            .padding(12.dp)
+            .border(1.dp, if (isWaitingForInput) PySoftAmber.copy(alpha = 0.7f) else PySurfaceBorder, RoundedCornerShape(14.dp))
+            .padding(10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
                 PulsingStatusDot(
-                    color = when {
-                        isRunning -> PySignalOrange
-                        exitCode == 0 -> PyStatusSuccess
-                        exitCode != null -> PyStatusError
-                        else -> PyTextMuted
-                    },
-                    isPulsing = isRunning,
+                    color = statusColor,
+                    isPulsing = effectiveState == ExecutionLifecycleState.RUNNING || isWaitingForInput,
                     size = 7.dp
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Column {
                     Text(
-                        text = if (isRunning) "PYMENTOR TERMINAL · RUNNING" else "PYMENTOR TERMINAL",
+                        text = "TERMINAL · $statusLabel",
                         style = PySectionHeaderStyle,
-                        color = PyTextPrimary
+                        color = if (isWaitingForInput) PySoftAmber else PyTextPrimary
                     )
-                    Text(
-                        text = "LOCAL PYTHON ENVIRONMENT",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 9.sp,
-                        color = PyTextMuted
-                    )
-                }
-                if (exitCode != null) {
-                    Spacer(modifier = Modifier.width(10.dp))
-                    PyBadge(
-                        text = "EXIT CODE: $exitCode",
-                        color = if (exitCode == 0) PyStatusSuccess else PyStatusError
-                    )
+                    if (exitCode != null) {
+                        Text(
+                            text = "EXIT CODE: $exitCode",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.sp,
+                            color = if (exitCode == 0) PyStatusSuccess else PyStatusError
+                        )
+                    } else {
+                        Text(
+                            text = "INTERACTIVE PYTHON CONSOLE",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.sp,
+                            color = PyTextMuted
+                        )
+                    }
                 }
             }
 
-            if (isRunning && onStopExecution != null) {
-                PyButton(
-                    text = "Stop",
-                    onClick = onStopExecution,
-                    isDestructive = true,
-                    modifier = Modifier.height(32.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (onClearTerminal != null) {
+                    IconButton(
+                        onClick = onClearTerminal,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.DeleteOutline,
+                            contentDescription = "Clear Terminal",
+                            tint = PyTextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                if (onRestartExecution != null) {
+                    IconButton(
+                        onClick = onRestartExecution,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = "Restart Execution",
+                            tint = PyTextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                if (canAcceptInput && onStopExecution != null) {
+                    IconButton(
+                        onClick = onStopExecution,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(PyStatusError.copy(alpha = 0.16f))
+                    ) {
+                        Icon(
+                            Icons.Default.Stop,
+                            contentDescription = "Stop Execution",
+                            tint = PyStatusError,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), color = PySurfaceBorder)
+
+        if (entries.isNotEmpty()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = true),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                items(entries, key = { it.id }) { entry ->
+                    val (displayText, entryColor, fontWeight) = when (entry.type) {
+                        TerminalEntryType.STDIN -> Triple(
+                            "» ${entry.text}",
+                            PySoftAmber,
+                            FontWeight.SemiBold
+                        )
+                        TerminalEntryType.STDERR -> Triple(
+                            entry.text.trimEnd('\n'),
+                            PyStatusError,
+                            FontWeight.Normal
+                        )
+                        TerminalEntryType.SYSTEM -> Triple(
+                            entry.text.trim('\n'),
+                            PyTextMuted,
+                            FontWeight.Normal
+                        )
+                        TerminalEntryType.STDOUT -> Triple(
+                            entry.text.trimEnd('\n'),
+                            PyTextPrimary,
+                            FontWeight.Normal
+                        )
+                    }
+                    if (displayText.isNotEmpty() || entry.type == TerminalEntryType.STDIN) {
+                        Text(
+                            text = displayText,
+                            style = PyCodeStyle,
+                            fontWeight = fontWeight,
+                            color = entryColor
+                        )
+                    }
+                }
+            }
+        } else {
+            val scrollState = rememberScrollState()
+            LaunchedEffect(output.length) {
+                scrollState.animateScrollTo(scrollState.maxValue)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = true)
+                    .verticalScroll(scrollState)
+            ) {
+                val displayText = if (output.isEmpty()) {
+                    "$ python main.py\n_ Ready for interactive execution."
+                } else {
+                    output
+                }
+                val textColor = when {
+                    output.contains("stderr:") || output.contains("Traceback") || output.contains("[ERROR]") || (exitCode != null && exitCode != 0) -> PyStatusError
+                    output.isEmpty() -> PyTextMuted
+                    else -> PyTextPrimary
+                }
+                Text(
+                    text = displayText,
+                    style = PyCodeStyle,
+                    color = textColor
                 )
             }
         }
 
-        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = PySurfaceBorder)
+        if (interactive && onSubmitInput != null) {
+            if (isWaitingForInput) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(PySoftAmber.copy(alpha = 0.14f))
+                        .border(1.dp, PySoftAmber.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (inputPrompt.isNotBlank()) "Waiting for your input... (${inputPrompt.trim()})" else "Waiting for your input...",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PySoftAmber,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (onSendEof != null) {
+                        Text(
+                            text = "EOF",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PyTextSecondary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable { onSendEof() }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f, fill = false)
-                .verticalScroll(rememberScrollState())
-        ) {
-            val displayText = if (output.isEmpty()) {
-                "$ python main.py\n_ Ready for local execution."
-            } else {
-                output
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(PyBackgroundSecondary)
+                    .border(
+                        1.dp,
+                        if (isWaitingForInput) PySoftAmber else PySurfaceBorder,
+                        RoundedCornerShape(8.dp)
+                    )
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "»",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (canAcceptInput) PySoftAmber else PyTextMuted
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                BasicTextField(
+                    value = inputText,
+                    onValueChange = { inputText = it },
+                    enabled = canAcceptInput,
+                    singleLine = true,
+                    textStyle = PyCodeStyle.copy(color = PyTextPrimary),
+                    cursorBrush = SolidColor(PySoftAmber),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(
+                        onSend = {
+                            if (canAcceptInput) {
+                                onSubmitInput(inputText)
+                                inputText = ""
+                            }
+                        }
+                    ),
+                    decorationBox = { inner ->
+                        if (inputText.isEmpty()) {
+                            Text(
+                                text = when {
+                                    isWaitingForInput -> "Enter input (press Send/Enter)..."
+                                    canAcceptInput -> "Send stdin to running process..."
+                                    else -> "Run code to send input..."
+                                },
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                color = PyTextMuted
+                            )
+                        }
+                        inner()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .onFocusChanged { focusState ->
+                            onInputFocusChanged?.invoke(focusState.isFocused)
+                        }
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                IconButton(
+                    onClick = {
+                        if (canAcceptInput) {
+                            onSubmitInput(inputText)
+                            inputText = ""
+                        }
+                    },
+                    enabled = canAcceptInput,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(
+                            if (canAcceptInput) PySignalOrange else PySurfaceBorderSubtle
+                        )
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "Send Input",
+                        tint = if (canAcceptInput) Color.White else PyTextMuted,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
-            val textColor = when {
-                output.contains("stderr:") || output.contains("[ERROR]") || (exitCode != null && exitCode != 0) -> PyStatusError
-                output.isEmpty() -> PyTextMuted
-                else -> PyTextPrimary
-            }
-            Text(
-                text = displayText,
-                style = PyCodeStyle,
-                color = textColor
-            )
         }
     }
 }

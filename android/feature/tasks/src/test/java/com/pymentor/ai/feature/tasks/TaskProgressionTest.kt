@@ -1,5 +1,6 @@
 package com.pymentor.ai.feature.tasks
 
+import com.pymentor.ai.core.model.LessonSyncHelper
 import com.pymentor.ai.core.model.OfflineCurriculum
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -129,5 +130,27 @@ class TaskProgressionTest {
                 completedLessonIds = module1LessonIds
             )
         )
+    }
+
+    @Test
+    fun `every lesson resolves to its own unique task`() {
+        val levels = OfflineCurriculum.levels
+        val lessons = OfflineCurriculum.allLessons
+        val tasks = OfflineCurriculum.allTasks
+
+        assertEquals(lessons.size, tasks.size)
+
+        val lesson2Task = LessonSyncHelper.resolveTaskForLesson("L02", levels, tasks)
+        assertNotNull(lesson2Task)
+        assertEquals("TASK 002", lesson2Task!!.id)
+        assertEquals("L02", lesson2Task.lessonId)
+
+        val resolvedIds = lessons.map { lesson ->
+            val resolved = LessonSyncHelper.resolveTaskForLesson(lesson.id, levels, tasks)
+            assertNotNull("Expected task for ${lesson.id}", resolved)
+            assertEquals(lesson.id, resolved!!.lessonId)
+            resolved.id
+        }
+        assertEquals(lessons.size, resolvedIds.toSet().size)
     }
 }
